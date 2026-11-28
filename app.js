@@ -22,8 +22,9 @@ let settings = loadJson(STORAGE_SETTINGS, {
   partialMatch: true,
 });
 let extractedRows = [];
-let currentFilter = 'matched'; // 'matched' | 'all'
+let currentFilter = 'matched'; // 'matched' | 'all' | 'stats'
 let currentFileMeta = '';
+let customMaxGrade = null;
 let deferredInstallPrompt = null;
 
 // DOM Elements
@@ -46,6 +47,7 @@ const resultsSection = $('resultsSection');
 const searchInput = $('searchInput');
 const filterMatchedBtn = $('filterMatchedBtn');
 const filterAllBtn = $('filterAllBtn');
+const filterStatsBtn = $('filterStatsBtn');
 const matchedCountEl = $('matchedCount');
 const allCountEl = $('allCount');
 const fileMetaText = $('fileMetaText');
@@ -282,6 +284,12 @@ function renderResults() {
 
   filterMatchedBtn.classList.toggle('active', currentFilter === 'matched');
   filterAllBtn.classList.toggle('active', currentFilter === 'all');
+  filterStatsBtn.classList.toggle('active', currentFilter === 'stats');
+
+  if (currentFilter === 'stats') {
+    renderStats(withMatches);
+    return;
+  }
 
   if (visible.length === 0) {
     const emptyMsg =
@@ -335,9 +343,183 @@ filterAllBtn.addEventListener('click', () => {
   renderResults();
 });
 
+filterStatsBtn.addEventListener('click', () => {
+  currentFilter = 'stats';
+  renderResults();
+});
+
+function detectMaxGrade(maxVal) {
+  const standards = [10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 100];
+  for (const s of standards) {
+    if (maxVal <= s) return s;
+  }
+  return Math.ceil(maxVal);
+}
+
+function computeStats(rows) {
+  const nums = [];
+  for (const r of rows) {
+    const clean = normalizeDigits(String(r.result ?? '')).trim();
+    if (/^\d+(?:\.\d+)?$/.test(clean)) {
+      nums.push(parseFloat(clean));
+    }
+  }
+  if (nums.length === 0) return null;
+
+  const maxFound = Math.max(...nums);
+  const minFound = Math.min(...nums);
+  const maxPossible = customMaxGrade && customMaxGrade > 0 ? customMaxGrade : detectMaxGrade(maxFound);
+  const total = nums.length;
+  const sum = nums.reduce((a, b) => a + b, 0);
+  const avg = sum / total;
+  const avgPct = (avg / maxPossible) * 100;
+
+  const countsMap = new Map();
+  const tiers = {
+    excellent: 0, // >= 85%
+    vgood: 0,     // 75% - <85%
+    good: 0,      // 65% - <75%
+    pass: 0,      // 50% - <65%
+    weak: 0,      // < 50%
+  };
+
+  for (const val of nums) {
+    countsMap.set(val, (countsMap.get(val) || 0) + 1);
+    const pct = (val / maxPossible) * 100;
+    if (pct >= 85) tiers.excellent++;
+    else if (pct >= 75) tiers.vgood++;
+    else if (pct >= 65) tiers.good++;
+    else if (pct >= 50) tiers.pass++;
+    else tiers.weak++;
+  }
+
+  const freqList = [...countsMap.entries()]
+    .sort((a, b) => b[0] - a[0])
+    .map(([grade, count]) => ({
+      grade,
+      count,
+      pct: (count / total) * 100,
+    }));
+
+  const maxFreqCount = Math.max(...freqList.map((f) => f.count));
+
+  return { total, maxFound, minFound, maxPossible, avg, avgPct, tiers, freqList, maxFreqCount };
+}
+
+function renderStats(rows) {
+  const stats = computeStats(rows);
+  if (!stats) {
+    resultsList.innerHTML = '<div class="empty-state">لا توجد درجات رقمية صالحة لحساب الإحصائيات.</div>';
+    return;
+  }
+
+  const tierItems = [
+    { label: 'امتياز (85% فأكثر)', count: stats.tiers.excellent, cls: 'tier-excellent' },
+    { label: 'جيد جداً (75% - 84%)', count: stats.tiers.vgood, cls: 'tier-vgood' },
+    { label: 'جيد (65% - 74%)', count: stats.tiers.good, cls: 'tier-good' },
+    { label: 'مقبول (50% - 64%)', count: stats.tiers.pass, cls: 'tier-pass' },
+    { label: 'ضعيف (أقل من 50%)', count: stats.tiers.weak, cls: 'tier-weak' },
+  ];
+
+  const tiersHtml = tierItems
+    .map((t) => {
+      const pct = ((t.count / stats.total) * 100).toFixed(1);
+      return `
+        <div class="dist-row">
+          <div class="dist-head">
+            <span>${t.label}</span>
+            <span><strong>${t.count}</strong> (${pct}%)</span>
+          </div>
+          <div class="dist-bar-bg">
+            <div class="dist-bar-fill ${t.cls}" style="width:${pct}%"></div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  const freqHtml = stats.freqList
+    .map((f) => {
+      const barW = Math.round((f.count / stats.maxFreqCount) * 100);
+      return `
+        <div class="grade-freq-item">
+          <div class="grade-pill">${f.grade}</div>
+          <div class="dist-bar-bg">
+            <div class="dist-bar-fill tier-vgood" style="width:${barW}%"></div>
+          </div>
+          <div class="grade-count">${f.count} (${f.pct.toFixed(1)}%)</div>
+        </div>
+      `;
+    })
+    .join('');
+
+  resultsList.innerHTML = `
+    <div class="stats-wrap">
+      <div class="stats-max-row">
+        <span>الدرجة النهائية للمادة (من كام؟):</span>
+        <input type="number" id="maxGradeInput" value="${stats.maxPossible}" min="1" step="0.5" />
+      </div>
+
+      <div class="stats-summary-grid">
+        <div class="stat-kpi highlight">
+          <div class="stat-kpi-val">${stats.avgPct.toFixed(1)}%</div>
+          <div class="stat-kpi-lbl">متوسط نسبة التفوق في المادة (${stats.avg.toFixed(2)} من ${stats.maxPossible})</div>
+        </div>
+        <div class="stat-kpi">
+          <div class="stat-kpi-val">${stats.total}</div>
+          <div class="stat-kpi-lbl">إجمالي الطلاب</div>
+        </div>
+        <div class="stat-kpi">
+          <div class="stat-kpi-val">${stats.maxFound} / ${stats.minFound}</div>
+          <div class="stat-kpi-lbl">أعلى / أقل درجة</div>
+        </div>
+      </div>
+
+      <div class="stats-card">
+        <h3>📊 نسب التقديرات</h3>
+        ${tiersHtml}
+      </div>
+
+      <div class="stats-card">
+        <h3>🔢 عدد كل درجة (من الأعلى للأقل)</h3>
+        <div class="grade-freq-list">${freqHtml}</div>
+      </div>
+    </div>
+  `;
+
+  const maxInput = $('maxGradeInput');
+  maxInput?.addEventListener('change', () => {
+    const val = parseFloat(maxInput.value);
+    customMaxGrade = val > 0 ? val : null;
+    renderStats(rows);
+  });
+}
+
 searchInput.addEventListener('input', () => renderResults());
 
 copyResultsBtn.addEventListener('click', async () => {
+  if (currentFilter === 'stats') {
+    const stats = computeStats(extractedRows);
+    if (!stats) {
+      showToast('لا توجد إحصائيات لنسخها');
+      return;
+    }
+    const lines = [
+      `📊 إحصائيات المادة (${stats.total} طالب | من ${stats.maxPossible})`,
+      `متوسط التفوق: ${stats.avgPct.toFixed(1)}% (${stats.avg.toFixed(2)} / ${stats.maxPossible})`,
+      `امتياز: ${stats.tiers.excellent} (${((stats.tiers.excellent / stats.total) * 100).toFixed(1)}%)`,
+      `جيد جداً: ${stats.tiers.vgood} (${((stats.tiers.vgood / stats.total) * 100).toFixed(1)}%)`,
+      `جيد: ${stats.tiers.good} (${((stats.tiers.good / stats.total) * 100).toFixed(1)}%)`,
+      `مقبول: ${stats.tiers.pass} (${((stats.tiers.pass / stats.total) * 100).toFixed(1)}%)`,
+      `ضعيف: ${stats.tiers.weak} (${((stats.tiers.weak / stats.total) * 100).toFixed(1)}%)`,
+      `--- توزيع الدرجات ---`,
+      ...stats.freqList.map((f) => `الدرجة ${f.grade}: ${f.count} طالب`),
+    ];
+    await navigator.clipboard.writeText(lines.join('\n'));
+    showToast('تم نسخ الإحصائيات للحافظة 📋');
+    return;
+  }
+
   const { visible } = getMatchedAndFiltered();
   if (visible.length === 0) {
     showToast('لا توجد نتائج لنسخها');

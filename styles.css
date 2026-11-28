@@ -686,6 +686,149 @@ textarea:focus {
   box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
 }
 
+/* Stats Dashboard */
+.stats-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.stats-max-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 0.88rem;
+}
+
+.stats-max-row input {
+  width: 90px;
+  flex: 0 0 auto;
+  text-align: center;
+  font-weight: 700;
+  padding: 6px 10px;
+}
+
+.stats-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.stat-kpi {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px;
+  text-align: center;
+}
+
+.stat-kpi.highlight {
+  grid-column: span 2;
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.16), rgba(16, 185, 129, 0.12));
+  border-color: rgba(99, 102, 241, 0.4);
+}
+
+.stat-kpi-val {
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: #fff;
+}
+
+.stat-kpi.highlight .stat-kpi-val {
+  color: #34d399;
+  font-size: 1.7rem;
+}
+
+.stat-kpi-lbl {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.stats-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+}
+
+.stats-card h3 {
+  font-size: 0.96rem;
+  margin-bottom: 12px;
+}
+
+.dist-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 11px;
+}
+
+.dist-row:last-child {
+  margin-bottom: 0;
+}
+
+.dist-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.85rem;
+}
+
+.dist-bar-bg {
+  height: 9px;
+  background: var(--bg);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.dist-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.3s ease;
+}
+
+.tier-excellent { background: #10b981; }
+.tier-vgood { background: #6366f1; }
+.tier-good { background: #3b82f6; }
+.tier-pass { background: #f59e0b; }
+.tier-weak { background: #ef4444; }
+
+.grade-freq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.grade-freq-item {
+  display: grid;
+  grid-template-columns: 64px 1fr 78px;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.85rem;
+}
+
+.grade-pill {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 8px;
+  text-align: center;
+  font-weight: 700;
+  direction: ltr;
+}
+
+.grade-count {
+  text-align: left;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
 .hidden {
   display: none !important;
 }
