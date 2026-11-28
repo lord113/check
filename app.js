@@ -1,11 +1,12 @@
-import { matchRows, filterByQuery, normalizeDigits } from './matcher.js';
-import {
-  parseExcelOrCsv,
-  parsePdf,
-  parseImageWithGemini,
-  parseImageWithTesseract,
-  parseRawText,
-} from './parsers.js';
+(function () {
+  const { matchRows, filterByQuery, normalizeDigits } = window.REMatcher;
+  const {
+    parseExcelOrCsv,
+    parsePdf,
+    parseImageWithGemini,
+    parseImageWithTesseract,
+    parseRawText,
+  } = window.REParsers;
 
 const STORAGE_WATCHLIST = 're_watchlist_v1';
 const STORAGE_SETTINGS = 're_settings_v1';
@@ -288,8 +289,9 @@ function renderResults() {
   resultsList.innerHTML = visible
     .map((row) => {
       const isSaved = Boolean(row.matchedBy);
-      const labelHtml = row.matchedBy?.label
-        ? `<span class="result-label">⭐ ${escapeHtml(row.matchedBy.label)}</span>`
+      const badgeText = row.matchedBy?.label || (row.matchedBy?.id && row.matchedBy?.name ? row.matchedBy.name : '');
+      const labelHtml = badgeText
+        ? `<span class="result-label">⭐ ${escapeHtml(badgeText)}</span>`
         : isSaved
           ? `<span class="result-label">⭐ محفوظ</span>`
           : '';
@@ -507,10 +509,11 @@ installPwaBtn.addEventListener('click', async () => {
   installPwaBtn.classList.add('hidden');
 });
 
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
 // Init
 renderWatchlist();
 initSettings();
+})();
