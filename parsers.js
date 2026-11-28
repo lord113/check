@@ -78,10 +78,14 @@
 
       const firstRow = matrix[0].map((c) => String(c).trim().toLowerCase());
       firstRow.forEach((cell, idx) => {
-        if (/(^id$|code|كود|رقم|جلوس)/i.test(cell)) idCol = idx;
+        if (/(^id$|roll|code|كود|رقم|جلوس)/i.test(cell)) idCol = idx;
         else if (/(name|اسم|الاسم|طالب)/i.test(cell)) nameCol = idx;
-        else if (/(result|grade|score|mark|total|نتيجة|النتيجة|درجة|الدرجة|مجموع|تقدير)/i.test(cell)) resCol = idx;
+        else if (/(result|grade|score|mark|total|midterm|final|quiz|exam|degree|نتيجة|النتيجة|درجة|الدرجة|مجموع|تقدير|ميدتيرم)/i.test(cell)) resCol = idx;
       });
+
+      if (idCol !== -1 && resCol === -1 && nameCol === -1 && firstRow.length === 2) {
+        resCol = idCol === 0 ? 1 : 0;
+      }
 
       if (idCol !== -1 || nameCol !== -1 || resCol !== -1) {
         startIdx = 1;
@@ -294,11 +298,39 @@ Example: [{"id":"20257505915","name":"هنا محمد صالح حسن علي","r
     }
   }
 
+  /**
+   * Fetch and parse a public/view-only Google Sheets link directly via CSV export.
+   */
+  async function parseGoogleSheetUrl(url, onProgress) {
+    const match = String(url).match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
+    if (!match) {
+      throw new Error('الرابط غير صالح. تأكد إنه رابط Google Sheets مثل: docs.google.com/spreadsheets/d/...');
+    }
+    const sheetId = match[1];
+    const gidMatch = String(url).match(/[?&#]gid=(\d+)/);
+    const gid = gidMatch ? gidMatch[1] : '0';
+
+    onProgress?.('جاري سحب البيانات من Google Sheets...', 35);
+    const csvUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&gid=${gid}`;
+    const res = await fetch(csvUrl);
+    if (!res.ok) {
+      throw new Error('تعذر فتح الشيت. تأكد إن صلاحية الرابط "أي شخص لديه الرابط" أو نزّل الملف كـ Excel/CSV.');
+    }
+    const csvText = await res.text();
+    if (csvText.trim().startsWith('<!DOCTYPE html') || csvText.includes('accounts.google.com')) {
+      throw new Error('الشيت خاص ويتطلب تسجيل دخول. نزّله من File -> Download -> Excel (.xlsx) وارفعه هنا.');
+    }
+
+    const csvFile = new File([csvText], 'google-sheet.csv', { type: 'text/csv' });
+    return await parseExcelOrCsv(csvFile);
+  }
+
   global.REParsers = {
     parseRawText,
     parseExcelOrCsv,
     parsePdf,
     parseImageWithGemini,
     parseImageWithTesseract,
+    parseGoogleSheetUrl,
   };
 })(window);

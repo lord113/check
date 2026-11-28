@@ -6,6 +6,7 @@
     parseImageWithGemini,
     parseImageWithTesseract,
     parseRawText,
+    parseGoogleSheetUrl,
   } = window.REParsers;
 
 const STORAGE_WATCHLIST = 're_watchlist_v1';
@@ -31,6 +32,8 @@ const fileInput = $('fileInput');
 const dropZone = $('dropZone');
 const pickFileBtn = $('pickFileBtn');
 const pasteBtn = $('pasteBtn');
+const sheetUrlInput = $('sheetUrlInput');
+const fetchLinkBtn = $('fetchLinkBtn');
 const progressBox = $('progressBox');
 const progressText = $('progressText');
 const progressPercent = $('progressPercent');
@@ -286,9 +289,16 @@ function renderResults() {
     return;
   }
 
+  function getDisplayName(row) {
+    const saved = row.matchedBy?.name || row.matchedBy?.label || '';
+    if ((!row.name || row.name === 'بدون اسم') && saved) return saved;
+    return row.name || 'بدون اسم';
+  }
+
   resultsList.innerHTML = visible
     .map((row) => {
       const isSaved = Boolean(row.matchedBy);
+      const displayName = getDisplayName(row);
       const badgeText = row.matchedBy?.label || (row.matchedBy?.id && row.matchedBy?.name ? row.matchedBy.name : '');
       const labelHtml = badgeText
         ? `<span class="result-label">⭐ ${escapeHtml(badgeText)}</span>`
@@ -298,7 +308,7 @@ function renderResults() {
       return `
         <div class="result-card ${isSaved ? 'is-saved' : ''}">
           <div class="result-info">
-            <div class="result-name">${escapeHtml(row.name)}</div>
+            <div class="result-name">${escapeHtml(displayName)}</div>
             <div class="result-id">ID: ${escapeHtml(row.id)}</div>
             ${labelHtml}
           </div>
@@ -331,7 +341,11 @@ copyResultsBtn.addEventListener('click', async () => {
     return;
   }
   const text = visible
-    .map((r) => `${r.name} | ${r.id} | النتيجة: ${r.result}`)
+    .map((r) => {
+      const saved = r.matchedBy?.name || r.matchedBy?.label || '';
+      const name = (!r.name || r.name === 'بدون اسم') && saved ? saved : r.name;
+      return `${name} | ${r.id} | النتيجة: ${r.result}`;
+    })
     .join('\n');
   await navigator.clipboard.writeText(text);
   showToast('تم نسخ النتائج للحافظة 📋');
@@ -463,6 +477,40 @@ pasteBtn.addEventListener('click', async () => {
     showToast('الحافظة لا تحتوي على صورة أو نص');
   } catch {
     showToast('استخدم Ctrl+V للصق الصورة مباشرة');
+  }
+});
+
+// Google Sheets Link Import
+async function handleSheetUrl() {
+  const url = sheetUrlInput.value.trim();
+  if (!url) {
+    showToast('الصق رابط Google Sheets أولاً');
+    return;
+  }
+  showAlert('', '');
+  setProgress(true, 'جاري الاتصال بـ Google Sheets...', 15);
+  try {
+    const rows = await parseGoogleSheetUrl(url, (txt, pct) => setProgress(true, txt, pct));
+    extractedRows = rows;
+    currentFileMeta = `Google Sheets • ${rows.length} سجل`;
+    currentFilter = watchlist.length > 0 ? 'matched' : 'all';
+    if (rows.length === 0) {
+      showAlert('warning', 'لم يتم العثور على بيانات في الشيت.');
+    }
+    renderResults();
+  } catch (err) {
+    console.error(err);
+    showAlert('error', err.message || 'تعذر جلب البيانات من الرابط.');
+  } finally {
+    setProgress(false);
+  }
+}
+
+fetchLinkBtn.addEventListener('click', handleSheetUrl);
+sheetUrlInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    handleSheetUrl();
   }
 });
 

@@ -147,6 +147,32 @@ body {
   gap: 10px;
 }
 
+.link-import-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.link-import-row input[type="url"] {
+  flex: 1;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 0.85rem;
+  font-family: inherit;
+  outline: none;
+  direction: ltr;
+  text-align: left;
+}
+
+.link-import-row input[type="url"]:focus {
+  border-color: var(--primary);
+}
+
 /* Buttons */
 .btn {
   display: inline-flex;
