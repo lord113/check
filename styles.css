@@ -461,6 +461,19 @@ body {
   color: #34d399;
 }
 
+.result-grade-meta {
+  font-size: 0.7rem;
+  font-weight: 700;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+.result-grade-meta.tier-excellent { color: #34d399; background: none; }
+.result-grade-meta.tier-vgood { color: #a5b4fc; background: none; }
+.result-grade-meta.tier-good { color: #60a5fa; background: none; }
+.result-grade-meta.tier-pass { color: #fbbf24; background: none; }
+.result-grade-meta.tier-weak { color: #f87171; background: none; }
+
 /* Forms & Saved List */
 .card h2 {
   font-size: 1.02rem;
@@ -487,6 +500,7 @@ body {
 
 input[type="text"],
 input[type="password"],
+input[type="number"],
 select,
 textarea {
   width: 100%;

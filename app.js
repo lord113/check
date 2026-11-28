@@ -306,6 +306,9 @@ function renderResults() {
     return row.name || 'بدون اسم';
   }
 
+  const allStats = computeStats(withMatches);
+  const maxPossible = allStats ? allStats.maxPossible : null;
+
   resultsList.innerHTML = visible
     .map((row) => {
       const isSaved = Boolean(row.matchedBy);
@@ -316,6 +319,10 @@ function renderResults() {
         : isSaved
           ? `<span class="result-label">⭐ محفوظ</span>`
           : '';
+      const evalInfo = getGradeEval(row.result, maxPossible);
+      const evalHtml = evalInfo
+        ? `<span class="result-grade-meta ${evalInfo.cls}">${evalInfo.pct.toFixed(1)}% • ${evalInfo.tier}</span>`
+        : '';
       return `
         <div class="result-card ${isSaved ? 'is-saved' : ''}">
           <div class="result-info">
@@ -326,6 +333,7 @@ function renderResults() {
           <div class="result-score-box">
             <span class="result-score-label">النتيجة</span>
             <span class="result-score-val">${escapeHtml(row.result)}</span>
+            ${evalHtml}
           </div>
         </div>
       `;
@@ -354,6 +362,19 @@ function detectMaxGrade(maxVal) {
     if (maxVal <= s) return s;
   }
   return Math.ceil(maxVal);
+}
+
+function getGradeEval(resultStr, maxPossible) {
+  if (!maxPossible) return null;
+  const clean = normalizeDigits(String(resultStr ?? '')).trim();
+  if (!/^\d+(?:\.\d+)?$/.test(clean)) return null;
+  const val = parseFloat(clean);
+  const pct = (val / maxPossible) * 100;
+  if (pct >= 85) return { pct, tier: 'امتياز', cls: 'tier-excellent' };
+  if (pct >= 75) return { pct, tier: 'جيد جداً', cls: 'tier-vgood' };
+  if (pct >= 65) return { pct, tier: 'جيد', cls: 'tier-good' };
+  if (pct >= 50) return { pct, tier: 'مقبول', cls: 'tier-pass' };
+  return { pct, tier: 'ضعيف', cls: 'tier-weak' };
 }
 
 function computeStats(rows) {
@@ -413,12 +434,19 @@ function renderStats(rows) {
     return;
   }
 
+  const fmt = (n) => (Number.isInteger(n) ? String(n) : Number(n.toFixed(2)).toString());
+  const gMax = fmt(stats.maxPossible);
+  const g85 = fmt(stats.maxPossible * 0.85);
+  const g75 = fmt(stats.maxPossible * 0.75);
+  const g65 = fmt(stats.maxPossible * 0.65);
+  const g50 = fmt(stats.maxPossible * 0.5);
+
   const tierItems = [
-    { label: 'امتياز (85% فأكثر)', count: stats.tiers.excellent, cls: 'tier-excellent' },
-    { label: 'جيد جداً (75% - 84%)', count: stats.tiers.vgood, cls: 'tier-vgood' },
-    { label: 'جيد (65% - 74%)', count: stats.tiers.good, cls: 'tier-good' },
-    { label: 'مقبول (50% - 64%)', count: stats.tiers.pass, cls: 'tier-pass' },
-    { label: 'ضعيف (أقل من 50%)', count: stats.tiers.weak, cls: 'tier-weak' },
+    { label: `امتياز (85%+ • من ${g85} إلى ${gMax})`, count: stats.tiers.excellent, cls: 'tier-excellent' },
+    { label: `جيد جداً (75%-84% • من ${g75} لأقل من ${g85})`, count: stats.tiers.vgood, cls: 'tier-vgood' },
+    { label: `جيد (65%-74% • من ${g65} لأقل من ${g75})`, count: stats.tiers.good, cls: 'tier-good' },
+    { label: `مقبول (50%-64% • من ${g50} لأقل من ${g65})`, count: stats.tiers.pass, cls: 'tier-pass' },
+    { label: `ضعيف (<50% • أقل من ${g50})`, count: stats.tiers.weak, cls: 'tier-weak' },
   ];
 
   const tiersHtml = tierItems
@@ -525,11 +553,15 @@ copyResultsBtn.addEventListener('click', async () => {
     showToast('لا توجد نتائج لنسخها');
     return;
   }
+  const stats = computeStats(extractedRows);
+  const maxPossible = stats ? stats.maxPossible : null;
   const text = visible
     .map((r) => {
       const saved = r.matchedBy?.name || r.matchedBy?.label || '';
       const name = (!r.name || r.name === 'بدون اسم') && saved ? saved : r.name;
-      return `${name} | ${r.id} | النتيجة: ${r.result}`;
+      const ev = getGradeEval(r.result, maxPossible);
+      const evText = ev ? ` (${ev.pct.toFixed(1)}% - ${ev.tier})` : '';
+      return `${name} | ${r.id} | النتيجة: ${r.result}${evText}`;
     })
     .join('\n');
   await navigator.clipboard.writeText(text);
