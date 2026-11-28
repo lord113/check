@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#6366f1" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>مستخرج النتائج</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header -->
+    <header class="app-header">
+      <div class="header-brand">
+        <img src="./icon.svg" alt="logo" class="brand-logo" />
+        <div>
+          <h1>مستخرج النتائج</h1>
+          <p class="subtitle">ارفع صورة أو PDF أو Excel واطّلع على نتائجك فوراً</p>
+        </div>
+      </div>
+      <div class="header-badge" id="savedCountBadge">0 محفوظ</div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="app-main">
+      <!-- TAB 1: EXTRACT / SCAN -->
+      <section id="tab-scan" class="tab-panel active">
+        <div class="upload-card" id="dropZone">
+          <input type="file" id="fileInput" accept="image/*,.pdf,.xlsx,.xls,.csv,.txt" hidden />
+          <div class="upload-icon">📄</div>
+          <h2>ارفع صورة أو ملف النتائج</h2>
+          <p>يدعم الصور (لقطة شاشة)، PDF، Excel، CSV — أو الصق الصورة مباشرة (Ctrl+V)</p>
+          <div class="upload-actions">
+            <button type="button" class="btn btn-primary" id="pickFileBtn">
+              <span>📁</span> اختر ملف أو صورة
+            </button>
+            <button type="button" class="btn btn-secondary" id="pasteBtn">
+              <span>📋</span> لصق من الحافظة
+            </button>
+          </div>
+        </div>
+
+        <!-- Progress -->
+        <div id="progressBox" class="progress-box hidden">
+          <div class="progress-header">
+            <span id="progressText">جاري المعالجة...</span>
+            <span id="progressPercent"></span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-bar" id="progressBar"></div>
+          </div>
+        </div>
+
+        <!-- Alert / Info -->
+        <div id="statusAlert" class="alert hidden"></div>
+
+        <!-- Results Controls -->
+        <div id="resultsSection" class="results-section hidden">
+          <div class="results-toolbar">
+            <div class="search-box">
+              <span class="search-icon">🔍</span>
+              <input type="search" id="searchInput" placeholder="ابحث بالـ ID أو الاسم..." />
+            </div>
+            <div class="filter-pills">
+              <button type="button" class="pill active" data-filter="matched" id="filterMatchedBtn">
+                المحفوظين (<span id="matchedCount">0</span>)
+              </button>
+              <button type="button" class="pill" data-filter="all" id="filterAllBtn">
+                الكل (<span id="allCount">0</span>)
+              </button>
+            </div>
+          </div>
+
+          <div class="results-actions-bar">
+            <span class="file-meta" id="fileMetaText"></span>
+            <button type="button" class="btn btn-sm btn-outline" id="copyResultsBtn">
+              📋 نسخ النتائج
+            </button>
+          </div>
+
+          <div id="resultsList" class="results-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: SAVED WATCHLIST -->
+      <section id="tab-saved" class="tab-panel">
+        <div class="card">
+          <h2>إضافة للقائمة المحفوظة</h2>
+          <p class="card-desc">احفظ الـ IDs أو الأسماء اللي عايز تطلع نتائجها تلقائياً أول ما تبعت أي ملف أو صورة.</p>
+
+          <form id="addSavedForm" class="add-form">
+            <div class="form-row">
+              <input type="text" id="newIdInput" placeholder="الـ ID (مثال: 20257505915)" inputmode="numeric" />
+              <input type="text" id="newNameInput" placeholder="الاسم (مثال: هنا محمد صالح)" />
+            </div>
+            <div class="form-row">
+              <input type="text" id="newLabelInput" placeholder="ملاحظة / لقب اختياري (مثال: أنا، صاحبي أحمد)" />
+              <button type="submit" class="btn btn-primary">➕ إضافة</button>
+            </div>
+          </form>
+
+          <details class="bulk-details">
+            <summary>📥 إضافة مجموعة دفعة واحدة (لصق قائمة)</summary>
+            <div class="bulk-box">
+              <textarea id="bulkInput" rows="4" placeholder="اكتب كل ID أو اسم في سطر لوحده:&#10;20257505915&#10;هنا محمد صالح&#10;20251506867"></textarea>
+              <button type="button" class="btn btn-secondary" id="bulkAddBtn">إضافة الكل</button>
+            </div>
+          </details>
+        </div>
+
+        <div class="card">
+          <div class="card-header-row">
+            <h2>العناصر المحفوظة (<span id="savedListCount">0</span>)</h2>
+            <div class="mini-actions">
+              <button type="button" class="btn btn-sm btn-outline" id="exportWatchlistBtn">تصدير</button>
+              <button type="button" class="btn btn-sm btn-outline" id="importWatchlistBtn">استيراد</button>
+              <input type="file" id="importWatchlistInput" accept=".json" hidden />
+            </div>
+          </div>
+          <div id="savedList" class="saved-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: SETTINGS -->
+      <section id="tab-settings" class="tab-panel">
+        <div class="card">
+          <h2>⚙️ إعدادات قراءة الصور (OCR)</h2>
+          <p class="card-desc">
+            للحصول على أدق قراءة للصور ولقطات الشاشة العربية (مثل جداول PDF المصورة)، يُنصح بإدخال مفتاح
+            <strong>Gemini API مجاني</strong>. بدونه، التطبيق سيستخدم القارئ المحلي (Tesseract) تلقائياً.
+          </p>
+
+          <div class="setting-group">
+            <label for="geminiKeyInput">مفتاح Gemini API (اختياري - مجاني)</label>
+            <div class="input-with-btn">
+              <input type="password" id="geminiKeyInput" placeholder="AIzaSy..." autocomplete="off" />
+              <button type="button" class="btn btn-sm btn-outline" id="toggleKeyVisBtn">👁️</button>
+            </div>
+            <small class="hint">
+              المفتاح يُحفظ على جهازك فقط. احصل عليه مجاناً من
+              <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>.
+            </small>
+          </div>
+
+          <div class="setting-group">
+            <label for="ocrModeSelect">وضع قراءة الصور</label>
+            <select id="ocrModeSelect">
+              <option value="auto">تلقائي (Gemini لو موجود، وإلا القارئ المحلي)</option>
+              <option value="gemini">Gemini Vision فقط</option>
+              <option value="tesseract">القارئ المحلي فقط (بدون إنترنت/مفتاح)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>🎯 خيارات المطابقة</h2>
+          <label class="toggle-row">
+            <input type="checkbox" id="normalizeArabicChk" checked />
+            <span>تجاهل الهمزات والتاء المربوطة والتشكيل في الأسماء العربية (أ/إ/ا، ة/ه، ي/ى)</span>
+          </label>
+          <label class="toggle-row">
+            <input type="checkbox" id="partialMatchChk" checked />
+            <span>مطابقة جزء من الاسم (مثلاً: "هنا محمد" يطابق "هنا محمد صالح حسن")</span>
+          </label>
+        </div>
+
+        <div class="card">
+          <h2>📱 تشغيل التطبيق على الموبايل</h2>
+          <p class="card-desc">
+            افتح نفس الرابط على متصفح الموبايل (Chrome على أندرويد أو Safari على آيفون) واضغط
+            <strong>"إضافة إلى الشاشة الرئيسية / Add to Home Screen"</strong> لتثبيته كتطبيق مستقل.
+          </p>
+          <button type="button" class="btn btn-primary hidden" id="installPwaBtn">📲 تثبيت التطبيق الآن</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Navigation -->
+    <nav class="bottom-nav">
+      <button type="button" class="nav-btn active" data-tab="scan">
+        <span class="nav-icon">🔍</span>
+        <span class="nav-label">استخراج</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="saved">
+        <span class="nav-icon">⭐</span>
+        <span class="nav-label">المحفوظين</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="settings">
+        <span class="nav-icon">⚙️</span>
+        <span class="nav-label">الإعدادات</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- External Libraries (loaded with defer, no build step needed) -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

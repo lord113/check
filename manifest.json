@@ -1,0 +1,19 @@
+{
+  "name": "مستخرج النتائج والبيانات",
+  "short_name": "النتائج",
+  "description": "استخراج النتائج والبيانات تلقائياً من الصور وملفات PDF و Excel حسب القائمة المحفوظة",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#6366f1",
+  "dir": "rtl",
+  "lang": "ar",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
