@@ -30,13 +30,13 @@
       <!-- TAB 1: EXTRACT / SCAN -->
       <section id="tab-scan" class="tab-panel active">
         <div class="upload-card" id="dropZone">
-          <input type="file" id="fileInput" accept="image/*,.pdf,.xlsx,.xls,.csv,.txt" hidden />
+          <input type="file" id="fileInput" accept="image/*,.pdf,.xlsx,.xls,.csv,.txt,.zip" multiple hidden />
           <div class="upload-icon">📄</div>
-          <h2>ارفع صورة أو ملف النتائج</h2>
-          <p>يدعم الصور (لقطة شاشة)، PDF، Excel، CSV — أو الصق الصورة مباشرة (Ctrl+V)</p>
+          <h2>ارفع صورة أو ملفات النتائج</h2>
+          <p>يدعم الصور، عدة ملفات PDF (حتى لو مصوّرة)، Excel، CSV، أو ملف ZIP مضغوط</p>
           <div class="upload-actions">
             <button type="button" class="btn btn-primary" id="pickFileBtn">
-              <span>📁</span> اختر ملف أو صورة
+              <span>📁</span> اختر ملفات أو صور
             </button>
             <button type="button" class="btn btn-secondary" id="pasteBtn">
               <span>📋</span> لصق من الحافظة
@@ -46,6 +46,13 @@
             <input type="url" id="sheetUrlInput" placeholder="أو الصق رابط Google Sheets هنا..." />
             <button type="button" class="btn btn-secondary btn-sm" id="fetchLinkBtn">جلب</button>
           </div>
+          <details class="message-details">
+            <summary>📝 أو الصق نص رسالة (واتساب / تليجرام)</summary>
+            <div class="message-box">
+              <textarea id="messageTextInput" rows="4" placeholder="الصق رسالة الدرجات هنا...&#10;مثال:&#10;20257505915 - 9&#10;أحمد خالد : 8.5"></textarea>
+              <button type="button" class="btn btn-primary btn-sm" id="parseMessageBtn">🔍 استخراج من الرسالة</button>
+            </div>
+          </details>
         </div>
 
         <!-- Progress -->

@@ -7,6 +7,7 @@
     parseImageWithTesseract,
     parseRawText,
     parseGoogleSheetUrl,
+    extractFilesFromZip,
   } = window.REParsers;
 
 const STORAGE_WATCHLIST = 're_watchlist_v1';
@@ -34,6 +35,8 @@ const pickFileBtn = $('pickFileBtn');
 const pasteBtn = $('pasteBtn');
 const sheetUrlInput = $('sheetUrlInput');
 const fetchLinkBtn = $('fetchLinkBtn');
+const messageTextInput = $('messageTextInput');
+const parseMessageBtn = $('parseMessageBtn');
 const progressBox = $('progressBox');
 const progressText = $('progressText');
 const progressPercent = $('progressPercent');
@@ -366,63 +369,98 @@ async function parseImageSmart(file, onProgress) {
 }
 
 // File Processing
-async function handleFile(file) {
-  if (!file) return;
+async function parseSingleFile(file, onProgress) {
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  if (file.type.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'bmp'].includes(ext)) {
+    return await parseImageSmart(file, onProgress);
+  }
+  if (file.type === 'application/pdf' || ext === 'pdf') {
+    return await parsePdf(
+      file,
+      onProgress,
+      (imgFile) => parseImageSmart(imgFile, onProgress)
+    );
+  }
+  if (['xlsx', 'xls', 'csv'].includes(ext)) {
+    onProgress?.(`قراءة Excel/CSV: ${file.name}...`, 45);
+    return await parseExcelOrCsv(file);
+  }
+  onProgress?.(`قراءة نص: ${file.name}...`, 50);
+  return parseRawText(await file.text());
+}
+
+// Multi-file & ZIP Processing
+async function handleFiles(fileList) {
+  const inputFiles = Array.from(fileList || []);
+  if (inputFiles.length === 0) return;
+
   showAlert('', '');
-  setProgress(true, `جاري قراءة ${file.name}...`, 10);
+  setProgress(true, 'جاري تجهيز الملفات...', 5);
 
   try {
-    const ext = (file.name.split('.').pop() || '').toLowerCase();
-    let rows = [];
-
-    if (file.type.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'bmp'].includes(ext)) {
-      rows = await parseImageSmart(file, (txt, pct) => setProgress(true, txt, pct));
-    } else if (file.type === 'application/pdf' || ext === 'pdf') {
-      rows = await parsePdf(
-        file,
-        (txt, pct) => setProgress(true, txt, pct),
-        (imgFile) => parseImageSmart(imgFile, (txt, pct) => setProgress(true, txt, pct))
-      );
-    } else if (['xlsx', 'xls', 'csv'].includes(ext)) {
-      setProgress(true, 'جاري قراءة ملف Excel / CSV...', 45);
-      rows = await parseExcelOrCsv(file);
-    } else {
-      setProgress(true, 'جاري قراءة النص...', 50);
-      rows = parseRawText(await file.text());
+    const queue = [];
+    for (const f of inputFiles) {
+      if (/\.zip$/i.test(f.name) || f.type === 'application/zip' || f.type === 'application/x-zip-compressed') {
+        const inner = await extractFilesFromZip(f, (txt, pct) => setProgress(true, txt, pct));
+        queue.push(...inner);
+      } else {
+        queue.push(f);
+      }
     }
 
-    extractedRows = rows;
-    currentFileMeta = `${file.name} • ${rows.length} سجل`;
+    if (queue.length === 0) {
+      showAlert('warning', 'لم يتم العثور على ملفات مدعومة (PDF، صور، Excel) داخل الأرشيف.');
+      return;
+    }
 
-    // If user hasn't saved any items yet, show 'all' automatically so they aren't confused
+    const allRows = [];
+    for (let i = 0; i < queue.length; i++) {
+      const f = queue[i];
+      const prefix = queue.length > 1 ? `[${i + 1}/${queue.length}] ${f.name}: ` : '';
+      const rows = await parseSingleFile(f, (txt, pct) => {
+        const overall = Math.round(((i + (pct || 0) / 100) / queue.length) * 100);
+        setProgress(true, `${prefix}${txt}`, overall);
+      });
+      allRows.push(...rows);
+    }
+
+    extractedRows = allRows;
+    currentFileMeta =
+      queue.length === 1
+        ? `${queue[0].name} • ${allRows.length} سجل`
+        : `${queue.length} ملفات • ${allRows.length} سجل`;
+
     currentFilter = watchlist.length > 0 ? 'matched' : 'all';
 
-    if (rows.length === 0) {
+    if (allRows.length === 0) {
       showAlert(
         'warning',
-        'لم يتم العثور على صفوف بيانات واضحة. لو كانت صورة جدول عربي، جرّب إضافة مفتاح Gemini المجاني في الإعدادات للحصول على دقة عالية.'
+        'لم يتم العثور على صفوف بيانات واضحة. لو كانت صور أو PDF مصوّر، جرّب إضافة مفتاح Gemini المجاني في الإعدادات للحصول على دقة عالية.'
       );
     } else if (watchlist.length > 0) {
       const { matchedOnly } = getMatchedAndFiltered();
       if (matchedOnly.length === 0) {
-        showAlert('info', `تم استخراج ${rows.length} سجل، لكن لم يطابق أي منها القائمة المحفوظة. اضغط "الكل" للبحث يدوياً.`);
+        showAlert('info', `تم استخراج ${allRows.length} سجل، لكن لم يطابق أي منها القائمة المحفوظة. اضغط "الكل" للبحث يدوياً.`);
       }
     }
 
     renderResults();
   } catch (err) {
     console.error(err);
-    showAlert('error', err.message || 'حدث خطأ أثناء معالجة الملف.');
+    showAlert('error', err.message || 'حدث خطأ أثناء معالجة الملفات.');
   } finally {
     setProgress(false);
   }
 }
 
+function handleFile(file) {
+  if (file) handleFiles([file]);
+}
+
 // Upload Events
 pickFileBtn.addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', (e) => {
-  const file = e.target.files?.[0];
-  if (file) handleFile(file);
+  if (e.target.files?.length) handleFiles(e.target.files);
   e.target.value = '';
 });
 
@@ -434,8 +472,23 @@ dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover
 dropZone.addEventListener('drop', (e) => {
   e.preventDefault();
   dropZone.classList.remove('dragover');
-  const file = e.dataTransfer?.files?.[0];
-  if (file) handleFile(file);
+  if (e.dataTransfer?.files?.length) handleFiles(e.dataTransfer.files);
+});
+
+parseMessageBtn.addEventListener('click', () => {
+  const text = messageTextInput.value.trim();
+  if (!text) {
+    showToast('الصق نص الرسالة أولاً');
+    return;
+  }
+  showAlert('', '');
+  extractedRows = parseRawText(text);
+  currentFileMeta = `رسالة نصية • ${extractedRows.length} سجل`;
+  currentFilter = watchlist.length > 0 ? 'matched' : 'all';
+  if (extractedRows.length === 0) {
+    showAlert('warning', 'لم يتم التعرف على أرقام أو درجات في الرسالة.');
+  }
+  renderResults();
 });
 
 // Paste (Ctrl+V or Paste Button)

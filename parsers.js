@@ -302,6 +302,11 @@ Example: [{"id":"20257505915","name":"هنا محمد صالح حسن علي","r
    * Fetch and parse a public/view-only Google Sheets link directly via CSV export.
    */
   async function parseGoogleSheetUrl(url, onProgress) {
+    if (/drive\.google\.com\/drive\/folders\//i.test(String(url))) {
+      throw new Error(
+        'روابط مجلدات Google Drive لا يمكن سحبها مباشرة من المتصفح بسبب قيود Google. اضغط Download على المجلد في Drive ليُحمّل كملف ZIP ثم ارفع الـ ZIP هنا مباشرة (أو ارفع ملفات الـ PDF كلها معاً).'
+      );
+    }
     const match = String(url).match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
     if (!match) {
       throw new Error('الرابط غير صالح. تأكد إنه رابط Google Sheets مثل: docs.google.com/spreadsheets/d/...');
@@ -325,6 +330,43 @@ Example: [{"id":"20257505915","name":"هنا محمد صالح حسن علي","r
     return await parseExcelOrCsv(csvFile);
   }
 
+  /**
+   * Extract supported files from a .zip archive using JSZip.
+   */
+  async function extractFilesFromZip(zipFile, onProgress) {
+    onProgress?.('جاري فك ضغط ملف ZIP...', 10);
+    if (!window.JSZip) {
+      await new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
+        s.onload = resolve;
+        s.onerror = () => reject(new Error('تعذر تحميل مكتبة فك الضغط ZIP.'));
+        document.head.appendChild(s);
+      });
+    }
+    const zip = await window.JSZip.loadAsync(await zipFile.arrayBuffer());
+    const extracted = [];
+    const supportedRe = /\.(pdf|png|jpg|jpeg|webp|bmp|xlsx|xls|csv|txt)$/i;
+
+    for (const [name, entry] of Object.entries(zip.files)) {
+      if (entry.dir || !supportedRe.test(name) || name.startsWith('__MACOSX/')) continue;
+      const blob = await entry.async('blob');
+      const shortName = name.split('/').pop();
+      const ext = (shortName.split('.').pop() || '').toLowerCase();
+      const mimeMap = {
+        pdf: 'application/pdf',
+        png: 'image/png',
+        jpg: 'image/jpeg',
+        jpeg: 'image/jpeg',
+        webp: 'image/webp',
+        csv: 'text/csv',
+        txt: 'text/plain',
+      };
+      extracted.push(new File([blob], shortName, { type: mimeMap[ext] || '' }));
+    }
+    return extracted;
+  }
+
   global.REParsers = {
     parseRawText,
     parseExcelOrCsv,
@@ -332,5 +374,6 @@ Example: [{"id":"20257505915","name":"هنا محمد صالح حسن علي","r
     parseImageWithGemini,
     parseImageWithTesseract,
     parseGoogleSheetUrl,
+    extractFilesFromZip,
   };
 })(window);
