@@ -261,7 +261,7 @@ function applyExtractedRows(rows, meta) {
 }
 
 function renderDirectory() {
-  const entries = Object.values(directory);
+  const entries = Object.values(directory).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
   dirCountBadge.textContent = String(entries.length);
   dirTotalCount.textContent = String(entries.length);
 

@@ -143,22 +143,33 @@
           group = { y, items: [] };
           linesMap.push(group);
         }
-        group.items.push({ x, str });
+        group.items.push({ x, str, w: item.width || 0 });
       }
 
       linesMap.sort((a, b) => b.y - a.y);
       const pageLines = linesMap.map((g) => {
         const hasArabic = g.items.some((i) => /[\u0600-\u06FF]/.test(i.str));
-        // Arabic PDFs store items visually left-to-right; sort right-to-left for Arabic lines
-        g.items.sort((a, b) => (hasArabic ? b.x - a.x : a.x - b.x));
-        // Deduplicate fake-bold items drawn at the exact same position
-        const deduped = [];
+        // First sort left-to-right to deduplicate fake-bold and merge split numeric/ASCII tokens
+        g.items.sort((a, b) => a.x - b.x);
+        const merged = [];
         for (const item of g.items) {
-          const prev = deduped[deduped.length - 1];
+          const prev = merged[merged.length - 1];
           if (prev && prev.str === item.str && Math.abs(prev.x - item.x) < 3) continue;
-          deduped.push(item);
+          const prevEnd = prev ? prev.x + (prev.w || 0) : -999;
+          const gap = item.x - prevEnd;
+          // Merge adjacent digit/ASCII chunks that belong to the same ID or decimal number
+          const bothNumLike = prev && /^[\d.,]+$/.test(prev.str) && /^[\d.,]+$/.test(item.str);
+          if (prev && bothNumLike && gap >= -2 && gap < 10) {
+            prev.str = prev.str + item.str;
+            prev.w = (item.x + (item.w || 0)) - prev.x;
+            continue;
+          }
+          merged.push({ ...item });
         }
-        let joined = deduped.map((i) => i.str).join(' ');
+
+        // Arabic PDFs store items visually left-to-right; sort right-to-left for Arabic lines
+        merged.sort((a, b) => (hasArabic ? b.x - a.x : a.x - b.x));
+        let joined = merged.map((i) => i.str).join(' ');
         if (hasArabic) {
           // Fix common Arabic PDF ligature inversions
           joined = joined
