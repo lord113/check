@@ -9,7 +9,11 @@
 
     const rows = [];
     for (const rawLine of lines) {
-      if (/^(id|name|grade|result|الاسم|الدرجة|النتيجة|الكود)\b/i.test(rawLine)) continue;
+      const hasLongId = /\b\d{6,}\b/.test(rawLine);
+      if (!hasLongId) {
+        if (/^(id|name|grade|result|quiz|bonus|الاسم|الإلسم|الإسم|الدرجة|النتيجة|الكود|الرقم\s*الجامعي)/i.test(rawLine)) continue;
+        if (/(الرقم\s*الجامعي|رقم\s*الجلوس|الإل?سم|الاسم|roll\s*no|bonus|mark|quiz\s*\d)/i.test(rawLine)) continue;
+      }
 
       // Normalize decimal separators: 8٫5 or 8,5 or "8 . 5" -> 8.5
       const line = rawLine
@@ -147,7 +151,31 @@
         const hasArabic = g.items.some((i) => /[\u0600-\u06FF]/.test(i.str));
         // Arabic PDFs store items visually left-to-right; sort right-to-left for Arabic lines
         g.items.sort((a, b) => (hasArabic ? b.x - a.x : a.x - b.x));
-        return g.items.map((i) => i.str).join(' ');
+        // Deduplicate fake-bold items drawn at the exact same position
+        const deduped = [];
+        for (const item of g.items) {
+          const prev = deduped[deduped.length - 1];
+          if (prev && prev.str === item.str && Math.abs(prev.x - item.x) < 3) continue;
+          deduped.push(item);
+        }
+        let joined = deduped.map((i) => i.str).join(' ');
+        if (hasArabic) {
+          // Fix common Arabic PDF ligature inversions
+          joined = joined
+            .replace(/(^|\s)هللا(\s|$)/g, '$1الله$2')
+            .replace(/(^|\s)عالء(\s|$)/g, '$1علاء$2')
+            .replace(/(^|\s)بالل(\s|$)/g, '$1بلال$2')
+            .replace(/الإلسم/g, 'الاسم');
+          // Collapse exact repeated-half phrases (e.g. "ابراهيم فرج الله ابراهيم فرج الله")
+          const words = joined.trim().split(/\s+/);
+          if (words.length >= 4 && words.length % 2 === 0) {
+            const half = words.length / 2;
+            if (words.slice(0, half).join(' ') === words.slice(half).join(' ')) {
+              joined = words.slice(0, half).join(' ');
+            }
+          }
+        }
+        return joined;
       });
 
       allRows.push(...parseRawText(pageLines.join('\n')));

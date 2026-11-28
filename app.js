@@ -24,6 +24,8 @@ let settings = loadJson(STORAGE_SETTINGS, {
   partialMatch: true,
 });
 let extractedRows = [];
+let loadedSources = []; // [{ title, rows }]
+let appendMode = false;
 let currentFilter = 'matched'; // 'matched' | 'all' | 'stats'
 let currentFileMeta = '';
 let customMaxGrade = null;
@@ -60,6 +62,8 @@ const filterStatsBtn = $('filterStatsBtn');
 const matchedCountEl = $('matchedCount');
 const allCountEl = $('allCount');
 const fileMetaText = $('fileMetaText');
+const addMoreFileBtn = $('addMoreFileBtn');
+const sourcesBar = $('sourcesBar');
 const copyResultsBtn = $('copyResultsBtn');
 const resultsList = $('resultsList');
 
@@ -160,8 +164,9 @@ function learnDirectoryFromRows(rows) {
   for (const r of rows) {
     const nid = normalizeId(r.id || '');
     const name = String(r.name || '').trim();
-    if (!nid || nid === '—' || !name || name === 'بدون اسم') continue;
-    if (!directory[nid] || directory[nid].name !== name) {
+    if (!nid || nid === '—' || nid.length < 4 || !name || name === 'بدون اسم') continue;
+    // Only add new IDs; do not overwrite existing entries
+    if (!directory[nid]) {
       directory[nid] = { id: r.id, name };
       added++;
     }
@@ -183,12 +188,76 @@ function enrichRowsWithDirectory(rows) {
   });
 }
 
+function mergeSources(sources) {
+  if (sources.length === 0) return [];
+  if (sources.length === 1) return sources[0].rows;
+
+  const map = new Map();
+  for (let sIdx = 0; sIdx < sources.length; sIdx++) {
+    const src = sources[sIdx];
+    for (const r of src.rows) {
+      const nid = normalizeId(r.id || '');
+      const key = nid && nid !== '—' ? `id:${nid}` : `name:${r.name}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          id: r.id,
+          name: r.name,
+          breakdown: [],
+        });
+      }
+      const entry = map.get(key);
+      if ((!entry.name || entry.name === 'بدون اسم') && r.name && r.name !== 'بدون اسم') {
+        entry.name = r.name;
+      }
+      if ((!entry.id || entry.id === '—') && r.id && r.id !== '—') {
+        entry.id = r.id;
+      }
+      entry.breakdown[sIdx] = { title: src.title, result: r.result };
+    }
+  }
+
+  return [...map.values()].map((entry) => {
+    let sum = 0;
+    let hasNum = false;
+    const fullBreakdown = sources.map((src, idx) => {
+      const item = entry.breakdown[idx] || { title: src.title, result: '—' };
+      const clean = normalizeDigits(String(item.result ?? '')).trim();
+      if (/^\d+(?:\.\d+)?$/.test(clean)) {
+        sum += parseFloat(clean);
+        hasNum = true;
+      }
+      return item;
+    });
+    const totalStr = hasNum ? (Number.isInteger(sum) ? String(sum) : Number(sum.toFixed(2)).toString()) : '—';
+    return {
+      id: entry.id,
+      name: entry.name,
+      result: totalStr,
+      breakdown: fullBreakdown,
+    };
+  });
+}
+
+function refreshMergedResults() {
+  const merged = mergeSources(loadedSources);
+  extractedRows = enrichRowsWithDirectory(merged);
+  customMaxGrade = null;
+  currentFileMeta =
+    loadedSources.length === 1
+      ? `${loadedSources[0].title} • ${extractedRows.length} سجل`
+      : `${loadedSources.length} ملفات مدمجة • ${extractedRows.length} سجل`;
+  currentFilter = watchlist.length > 0 ? 'matched' : 'all';
+}
+
 function applyExtractedRows(rows, meta) {
   learnDirectoryFromRows(rows);
-  extractedRows = enrichRowsWithDirectory(rows);
-  customMaxGrade = null;
-  currentFileMeta = meta;
-  currentFilter = watchlist.length > 0 ? 'matched' : 'all';
+  const title = (meta || 'ملف').split(' • ')[0];
+  if (!appendMode) {
+    loadedSources = [];
+  }
+  appendMode = false;
+  loadedSources.push({ title, rows });
+  refreshMergedResults();
 }
 
 function renderDirectory() {
@@ -391,6 +460,34 @@ function renderResults() {
   filterAllBtn.classList.toggle('active', currentFilter === 'all');
   filterStatsBtn.classList.toggle('active', currentFilter === 'stats');
 
+  if (loadedSources.length > 1) {
+    sourcesBar.classList.remove('hidden');
+    sourcesBar.innerHTML = loadedSources
+      .map(
+        (s, idx) => `
+        <span class="source-chip">
+          <span>📄 ${escapeHtml(s.title)} (${s.rows.length})</span>
+          <button type="button" data-remove-src="${idx}" title="إزالة">✕</button>
+        </span>`
+      )
+      .join('');
+    sourcesBar.querySelectorAll('[data-remove-src]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.removeSrc);
+        loadedSources.splice(idx, 1);
+        if (loadedSources.length === 0) {
+          extractedRows = [];
+        } else {
+          refreshMergedResults();
+        }
+        renderResults();
+      });
+    });
+  } else {
+    sourcesBar.classList.add('hidden');
+    sourcesBar.innerHTML = '';
+  }
+
   if (currentFilter === 'stats') {
     renderStats(withMatches);
     return;
@@ -428,15 +525,22 @@ function renderResults() {
       const evalHtml = evalInfo
         ? `<span class="result-grade-meta ${evalInfo.cls}">${evalInfo.pct.toFixed(1)}% • ${evalInfo.tier}</span>`
         : '';
+      const breakdownHtml = row.breakdown
+        ? `<div class="multi-scores-row">${row.breakdown
+            .map((b) => `<span class="mini-score-pill">${escapeHtml(b.title)}: <strong>${escapeHtml(b.result)}</strong></span>`)
+            .join('')}</div>`
+        : '';
+      const scoreTitle = row.breakdown ? 'المجموع' : 'النتيجة';
       return `
         <div class="result-card ${isSaved ? 'is-saved' : ''}">
           <div class="result-info">
             <div class="result-name">${escapeHtml(displayName)}</div>
             <div class="result-id">ID: ${escapeHtml(row.id)}</div>
             ${labelHtml}
+            ${breakdownHtml}
           </div>
           <div class="result-score-box">
-            <span class="result-score-label">النتيجة</span>
+            <span class="result-score-label">${scoreTitle}</span>
             <span class="result-score-val">${escapeHtml(row.result)}</span>
             ${evalHtml}
           </div>
@@ -665,6 +769,11 @@ function renderStats(rows) {
   });
 }
 
+addMoreFileBtn.addEventListener('click', () => {
+  appendMode = true;
+  fileInput.click();
+});
+
 searchInput.addEventListener('input', () => renderResults());
 
 copyResultsBtn.addEventListener('click', async () => {
@@ -769,7 +878,7 @@ async function handleFiles(fileList) {
       return;
     }
 
-    const allRows = [];
+    let totalCount = 0;
     for (let i = 0; i < queue.length; i++) {
       const f = queue[i];
       const prefix = queue.length > 1 ? `[${i + 1}/${queue.length}] ${f.name}: ` : '';
@@ -777,16 +886,12 @@ async function handleFiles(fileList) {
         const overall = Math.round(((i + (pct || 0) / 100) / queue.length) * 100);
         setProgress(true, `${prefix}${txt}`, overall);
       });
-      allRows.push(...rows);
+      if (i > 0) appendMode = true;
+      applyExtractedRows(rows, `${f.name} • ${rows.length} سجل`);
+      totalCount += rows.length;
     }
 
-    const meta =
-      queue.length === 1
-        ? `${queue[0].name} • ${allRows.length} سجل`
-        : `${queue.length} ملفات • ${allRows.length} سجل`;
-    applyExtractedRows(allRows, meta);
-
-    if (allRows.length === 0) {
+    if (totalCount === 0) {
       showAlert(
         'warning',
         'لم يتم العثور على صفوف بيانات واضحة. لو كانت صور أو PDF مصوّر، جرّب إضافة مفتاح Gemini المجاني في الإعدادات للحصول على دقة عالية.'
@@ -794,7 +899,7 @@ async function handleFiles(fileList) {
     } else if (watchlist.length > 0) {
       const { matchedOnly } = getMatchedAndFiltered();
       if (matchedOnly.length === 0) {
-        showAlert('info', `تم استخراج ${allRows.length} سجل، لكن لم يطابق أي منها القائمة المحفوظة. اضغط "الكل" للبحث يدوياً.`);
+        showAlert('info', `تم استخراج ${totalCount} سجل، لكن لم يطابق أي منها القائمة المحفوظة. اضغط "الكل" للبحث يدوياً.`);
       }
     }
 
@@ -942,6 +1047,27 @@ function initSettings() {
 
   toggleKeyVisBtn.addEventListener('click', () => {
     geminiKeyInput.type = geminiKeyInput.type === 'password' ? 'text' : 'password';
+  });
+
+  const resetAllDataBtn = $('resetAllDataBtn');
+  resetAllDataBtn?.addEventListener('click', () => {
+    if (!confirm('هل أنت متأكد من حذف جميع البيانات (المفضلة، دليل الطلاب، والإعدادات)؟')) return;
+    localStorage.removeItem(STORAGE_WATCHLIST);
+    localStorage.removeItem(STORAGE_DIRECTORY);
+    localStorage.removeItem(STORAGE_SETTINGS);
+    watchlist = [];
+    directory = {};
+    extractedRows = [];
+    customMaxGrade = null;
+    settings = { geminiKey: '', ocrMode: 'auto', normalizeArabic: true, partialMatch: true };
+    geminiKeyInput.value = '';
+    ocrModeSelect.value = 'auto';
+    normalizeArabicChk.checked = true;
+    partialMatchChk.checked = true;
+    renderWatchlist();
+    renderDirectory();
+    renderResults();
+    showToast('تم حذف جميع البيانات بنجاح 🗑️');
   });
 }
 

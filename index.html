@@ -96,10 +96,17 @@
 
           <div class="results-actions-bar">
             <span class="file-meta" id="fileMetaText"></span>
-            <button type="button" class="btn btn-sm btn-outline" id="copyResultsBtn">
-              📋 نسخ النتائج
-            </button>
+            <div class="mini-actions">
+              <button type="button" class="btn btn-sm btn-secondary" id="addMoreFileBtn">
+                ➕ إضافة ملف
+              </button>
+              <button type="button" class="btn btn-sm btn-outline" id="copyResultsBtn">
+                📋 نسخ النتائج
+              </button>
+            </div>
           </div>
+
+          <div id="sourcesBar" class="sources-bar hidden"></div>
 
           <div id="resultsList" class="results-list"></div>
         </div>
@@ -194,6 +201,12 @@
             <strong>"إضافة إلى الشاشة الرئيسية / Add to Home Screen"</strong> لتثبيته كتطبيق مستقل.
           </p>
           <button type="button" class="btn btn-primary hidden" id="installPwaBtn">📲 تثبيت التطبيق الآن</button>
+        </div>
+
+        <div class="card">
+          <h2>🗑️ إدارة البيانات</h2>
+          <p class="card-desc">حذف جميع البيانات المحفوظة (قائمة المفضلة، دليل الطلاب، والإعدادات) من هذا الجهاز.</p>
+          <button type="button" class="btn btn-danger-icon" id="resetAllDataBtn">🗑️ حذف جميع البيانات</button>
         </div>
       </section>
       <!-- TAB 4: STUDENT DIRECTORY (SEPARATE FROM FAVORITES) -->
