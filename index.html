@@ -22,7 +22,12 @@
           <p class="subtitle">ارفع صورة أو PDF أو Excel واطّلع على نتائجك فوراً</p>
         </div>
       </div>
-      <div class="header-badge" id="savedCountBadge">0 محفوظ</div>
+      <div class="header-actions">
+        <button type="button" class="header-dir-btn" id="openDirBtn" title="دليل الطلاب المحفوظ">
+          🎓 الدليل (<span id="dirCountBadge">0</span>)
+        </button>
+        <div class="header-badge" id="savedCountBadge">0 محفوظ</div>
+      </div>
     </header>
 
     <!-- Main Content -->
@@ -189,6 +194,26 @@
             <strong>"إضافة إلى الشاشة الرئيسية / Add to Home Screen"</strong> لتثبيته كتطبيق مستقل.
           </p>
           <button type="button" class="btn btn-primary hidden" id="installPwaBtn">📲 تثبيت التطبيق الآن</button>
+        </div>
+      </section>
+      <!-- TAB 4: STUDENT DIRECTORY (SEPARATE FROM FAVORITES) -->
+      <section id="tab-directory" class="tab-panel">
+        <div class="card">
+          <div class="card-header-row">
+            <h2>🎓 دليل الطلاب المحفوظ (<span id="dirTotalCount">0</span>)</h2>
+            <div class="mini-actions">
+              <button type="button" class="btn btn-sm btn-outline" id="exportDirBtn">تصدير</button>
+              <button type="button" class="btn btn-sm btn-danger-icon" id="clearDirBtn">مسح الكل</button>
+            </div>
+          </div>
+          <p class="card-desc">
+            يتم حفظ الـ ID والاسم هنا تلقائياً عند رفع أي ملف يحتوي على أسماء، ليستخدمه التطبيق لاحقاً في إظهار الأسماء عندما يكون الملف يحتوي على IDs فقط (بعيداً عن قائمة المفضلة).
+          </p>
+          <div class="search-box" style="margin-bottom: 12px;">
+            <span class="search-icon">🔍</span>
+            <input type="search" id="dirSearchInput" placeholder="ابحث في الدليل بالـ ID أو الاسم..." />
+          </div>
+          <div id="directoryList" class="saved-list"></div>
         </div>
       </section>
     </main>

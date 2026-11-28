@@ -1,5 +1,5 @@
 (function () {
-  const { matchRows, filterByQuery, normalizeDigits } = window.REMatcher;
+  const { matchRows, filterByQuery, normalizeDigits, normalizeId } = window.REMatcher;
   const {
     parseExcelOrCsv,
     parsePdf,
@@ -11,10 +11,12 @@
   } = window.REParsers;
 
 const STORAGE_WATCHLIST = 're_watchlist_v1';
+const STORAGE_DIRECTORY = 're_directory_v1';
 const STORAGE_SETTINGS = 're_settings_v1';
 
 // State
 let watchlist = loadJson(STORAGE_WATCHLIST, []);
+let directory = loadJson(STORAGE_DIRECTORY, {});
 let settings = loadJson(STORAGE_SETTINGS, {
   geminiKey: '',
   ocrMode: 'auto',
@@ -30,6 +32,13 @@ let deferredInstallPrompt = null;
 // DOM Elements
 const $ = (id) => document.getElementById(id);
 const savedCountBadge = $('savedCountBadge');
+const openDirBtn = $('openDirBtn');
+const dirCountBadge = $('dirCountBadge');
+const dirTotalCount = $('dirTotalCount');
+const dirSearchInput = $('dirSearchInput');
+const directoryList = $('directoryList');
+const exportDirBtn = $('exportDirBtn');
+const clearDirBtn = $('clearDirBtn');
 const fileInput = $('fileInput');
 const dropZone = $('dropZone');
 const pickFileBtn = $('pickFileBtn');
@@ -128,14 +137,110 @@ function showAlert(type, msg) {
 }
 
 // Navigation
-document.querySelectorAll('.nav-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const target = btn.dataset.tab;
-    document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b === btn));
-    document.querySelectorAll('.tab-panel').forEach((p) => {
-      p.classList.toggle('active', p.id === `tab-${target}`);
-    });
+function switchTab(target) {
+  openDirBtn.classList.toggle('active', target === 'directory');
+  document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === target));
+  document.querySelectorAll('.tab-panel').forEach((p) => {
+    p.classList.toggle('active', p.id === `tab-${target}`);
   });
+}
+
+document.querySelectorAll('.nav-btn').forEach((btn) => {
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+});
+
+openDirBtn.addEventListener('click', () => {
+  renderDirectory();
+  switchTab('directory');
+});
+
+// Student Directory (Auto-learned ID -> Name, separate from Favorites)
+function learnDirectoryFromRows(rows) {
+  let added = 0;
+  for (const r of rows) {
+    const nid = normalizeId(r.id || '');
+    const name = String(r.name || '').trim();
+    if (!nid || nid === '—' || !name || name === 'بدون اسم') continue;
+    if (!directory[nid] || directory[nid].name !== name) {
+      directory[nid] = { id: r.id, name };
+      added++;
+    }
+  }
+  if (added > 0) {
+    saveJson(STORAGE_DIRECTORY, directory);
+    renderDirectory();
+  }
+}
+
+function enrichRowsWithDirectory(rows) {
+  return rows.map((r) => {
+    const nid = normalizeId(r.id || '');
+    const hasName = r.name && r.name !== 'بدون اسم';
+    if (!hasName && nid && directory[nid]?.name) {
+      return { ...r, name: directory[nid].name };
+    }
+    return r;
+  });
+}
+
+function applyExtractedRows(rows, meta) {
+  learnDirectoryFromRows(rows);
+  extractedRows = enrichRowsWithDirectory(rows);
+  customMaxGrade = null;
+  currentFileMeta = meta;
+  currentFilter = watchlist.length > 0 ? 'matched' : 'all';
+}
+
+function renderDirectory() {
+  const entries = Object.values(directory);
+  dirCountBadge.textContent = String(entries.length);
+  dirTotalCount.textContent = String(entries.length);
+
+  if (entries.length === 0) {
+    directoryList.innerHTML =
+      '<div class="empty-state">الدليل فارغ حالياً. ارفع أي ملف يحتوي على ID والاسم ليتم حفظهم هنا تلقائياً.</div>';
+    return;
+  }
+
+  const filtered = filterByQuery(entries, dirSearchInput.value, settings.normalizeArabic);
+  if (filtered.length === 0) {
+    directoryList.innerHTML = '<div class="empty-state">لا توجد نتائج مطابقة في الدليل.</div>';
+    return;
+  }
+
+  directoryList.innerHTML = filtered
+    .slice(0, 200)
+    .map(
+      (item) => `
+      <div class="saved-item">
+        <div class="saved-item-info">
+          <div class="saved-item-main">${escapeHtml(item.name)}</div>
+          <div class="saved-item-sub">ID: ${escapeHtml(item.id)}</div>
+        </div>
+      </div>
+    `
+    )
+    .join('') + (filtered.length > 200 ? `<div class="empty-state">يظهر أول 200 من ${filtered.length} — استخدم البحث للوصول السريع.</div>` : '');
+}
+
+dirSearchInput.addEventListener('input', () => renderDirectory());
+
+exportDirBtn.addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(directory, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'students-directory.json';
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+clearDirBtn.addEventListener('click', () => {
+  if (!confirm('هل تريد مسح كل بيانات دليل الطلاب المحفوظة؟')) return;
+  directory = {};
+  saveJson(STORAGE_DIRECTORY, directory);
+  renderDirectory();
+  showToast('تم مسح الدليل');
 });
 
 // Watchlist Rendering & Actions
@@ -467,8 +572,32 @@ function renderStats(rows) {
     .join('');
 
   const freqHtml = stats.freqList
-    .map((f) => {
+    .map((f, idx) => {
       const barW = Math.round((f.count / stats.maxFreqCount) * 100);
+      const matchingStudents = rows
+        .filter((r) => {
+          const clean = normalizeDigits(String(r.result ?? '')).trim();
+          return /^\d+(?:\.\d+)?$/.test(clean) && parseFloat(clean) === f.grade;
+        })
+        .map((r) => ({
+          name:
+            (!r.name || r.name === 'بدون اسم') && (r.matchedBy?.name || r.matchedBy?.label)
+              ? r.matchedBy?.name || r.matchedBy?.label
+              : r.name || 'بدون اسم',
+          id: r.id,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+
+      const studentsRowsHtml = matchingStudents
+        .map(
+          (s, sIdx) => `
+          <div class="grade-student-row">
+            <span>${sIdx + 1}. ${escapeHtml(s.name)}</span>
+            <span class="grade-student-id">${escapeHtml(s.id)}</span>
+          </div>`
+        )
+        .join('');
+
       return `
         <div class="grade-freq-item">
           <div class="grade-pill">${f.grade}</div>
@@ -476,6 +605,10 @@ function renderStats(rows) {
             <div class="dist-bar-fill tier-vgood" style="width:${barW}%"></div>
           </div>
           <div class="grade-count">${f.count} (${f.pct.toFixed(1)}%)</div>
+          <button type="button" class="btn btn-sm btn-outline" data-grade-toggle="gbox-${idx}">عرض</button>
+        </div>
+        <div id="gbox-${idx}" class="grade-students-box hidden">
+          ${studentsRowsHtml}
         </div>
       `;
     })
@@ -520,6 +653,15 @@ function renderStats(rows) {
     const val = parseFloat(maxInput.value);
     customMaxGrade = val > 0 ? val : null;
     renderStats(rows);
+  });
+
+  resultsList.querySelectorAll('[data-grade-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const box = $(btn.dataset.gradeToggle);
+      if (!box) return;
+      const isHidden = box.classList.toggle('hidden');
+      btn.textContent = isHidden ? 'عرض' : 'إخفاء';
+    });
   });
 }
 
@@ -638,13 +780,11 @@ async function handleFiles(fileList) {
       allRows.push(...rows);
     }
 
-    extractedRows = allRows;
-    currentFileMeta =
+    const meta =
       queue.length === 1
         ? `${queue[0].name} • ${allRows.length} سجل`
         : `${queue.length} ملفات • ${allRows.length} سجل`;
-
-    currentFilter = watchlist.length > 0 ? 'matched' : 'all';
+    applyExtractedRows(allRows, meta);
 
     if (allRows.length === 0) {
       showAlert(
@@ -696,9 +836,8 @@ parseMessageBtn.addEventListener('click', () => {
     return;
   }
   showAlert('', '');
-  extractedRows = parseRawText(text);
-  currentFileMeta = `رسالة نصية • ${extractedRows.length} سجل`;
-  currentFilter = watchlist.length > 0 ? 'matched' : 'all';
+  const msgRows = parseRawText(text);
+  applyExtractedRows(msgRows, `رسالة نصية • ${msgRows.length} سجل`);
   if (extractedRows.length === 0) {
     showAlert('warning', 'لم يتم التعرف على أرقام أو درجات في الرسالة.');
   }
@@ -735,9 +874,8 @@ pasteBtn.addEventListener('click', async () => {
     }
     const text = await navigator.clipboard.readText();
     if (text?.trim()) {
-      extractedRows = parseRawText(text);
-      currentFileMeta = `نص ملصوق • ${extractedRows.length} سجل`;
-      currentFilter = watchlist.length > 0 ? 'matched' : 'all';
+      const clipRows = parseRawText(text);
+      applyExtractedRows(clipRows, `نص ملصوق • ${clipRows.length} سجل`);
       renderResults();
       return;
     }
@@ -758,9 +896,7 @@ async function handleSheetUrl() {
   setProgress(true, 'جاري الاتصال بـ Google Sheets...', 15);
   try {
     const rows = await parseGoogleSheetUrl(url, (txt, pct) => setProgress(true, txt, pct));
-    extractedRows = rows;
-    currentFileMeta = `Google Sheets • ${rows.length} سجل`;
-    currentFilter = watchlist.length > 0 ? 'matched' : 'all';
+    applyExtractedRows(rows, `Google Sheets • ${rows.length} سجل`);
     if (rows.length === 0) {
       showAlert('warning', 'لم يتم العثور على بيانات في الشيت.');
     }
@@ -830,5 +966,6 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 
 // Init
 renderWatchlist();
+renderDirectory();
 initSettings();
 })();
