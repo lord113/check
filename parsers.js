@@ -171,20 +171,15 @@
         merged.sort((a, b) => (hasArabic ? b.x - a.x : a.x - b.x));
         let joined = merged.map((i) => i.str).join(' ');
         if (hasArabic) {
-          // Fix common Arabic PDF ligature inversions
+          // Fix common Arabic PDF lam-alef (لا -> ال) and Allah ligature inversions
           joined = joined
             .replace(/(^|\s)هللا(\s|$)/g, '$1الله$2')
-            .replace(/(^|\s)عالء(\s|$)/g, '$1علاء$2')
-            .replace(/(^|\s)بالل(\s|$)/g, '$1بلال$2')
+            .replace(/االء/g, 'آلاء')
+            .replace(/الء/g, 'لاء')
+            .replace(/(^|\s)([بهطجد])الل(\s|$)/g, '$1$2لال$3')
+            .replace(/(^|\s)([إا])سالم(\s|$)/g, '$1$2سلام$3')
+            .replace(/(^|\s)([إا])خالص(\s|$)/g, '$1$2خلاص$3')
             .replace(/الإلسم/g, 'الاسم');
-          // Collapse exact repeated-half phrases (e.g. "ابراهيم فرج الله ابراهيم فرج الله")
-          const words = joined.trim().split(/\s+/);
-          if (words.length >= 4 && words.length % 2 === 0) {
-            const half = words.length / 2;
-            if (words.slice(0, half).join(' ') === words.slice(half).join(' ')) {
-              joined = words.slice(0, half).join(' ');
-            }
-          }
         }
         return joined;
       });
