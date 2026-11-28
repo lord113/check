@@ -8,8 +8,13 @@
       .filter((l) => l.length > 2);
 
     const rows = [];
-    for (const line of lines) {
-      if (/^(id|name|grade|result|الاسم|الدرجة|النتيجة|الكود)\b/i.test(line)) continue;
+    for (const rawLine of lines) {
+      if (/^(id|name|grade|result|الاسم|الدرجة|النتيجة|الكود)\b/i.test(rawLine)) continue;
+
+      // Normalize decimal separators: 8٫5 or 8,5 or "8 . 5" -> 8.5
+      const line = rawLine
+        .replace(/(\d)\s*[٫,]\s*(\d)/g, '$1.$2')
+        .replace(/(\d)\s+\.\s+(\d)/g, '$1.$2');
 
       const numMatches = [...line.matchAll(/\b\d+(?:\.\d+)?\b/g)].map((m) => m[0]);
       if (numMatches.length === 0) continue;
@@ -17,9 +22,10 @@
       let id = '';
       let result = '';
 
-      const sortedByLen = [...numMatches].sort((a, b) => b.length - a.length);
-      if (sortedByLen[0].length >= 5) {
-        id = sortedByLen[0];
+      // IDs are always integers (no decimal point) with >= 5 digits
+      const intCandidates = numMatches.filter((n) => !n.includes('.') && n.length >= 5);
+      if (intCandidates.length > 0) {
+        id = [...intCandidates].sort((a, b) => b.length - a.length)[0];
         const remainingNums = numMatches.filter((n) => n !== id);
         if (remainingNums.length > 0) {
           result = remainingNums[remainingNums.length - 1];
