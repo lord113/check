@@ -277,19 +277,51 @@ function renderDirectory() {
     return;
   }
 
+  const savedIds = new Set(watchlist.map((w) => normalizeId(w.id || '')).filter(Boolean));
+
   directoryList.innerHTML = filtered
     .slice(0, 200)
-    .map(
-      (item) => `
+    .map((item) => {
+      const nid = normalizeId(item.id || '');
+      const inFav = savedIds.has(nid);
+      return `
       <div class="saved-item">
         <div class="saved-item-info">
           <div class="saved-item-main">${escapeHtml(item.name)}</div>
           <div class="saved-item-sub">ID: ${escapeHtml(item.id)}</div>
         </div>
+        <button type="button" class="btn btn-sm ${inFav ? 'btn-primary' : 'btn-outline'}" data-dir-fav="${escapeHtml(item.id)}">
+          ${inFav ? '⭐ مفضل' : '☆ أضف'}
+        </button>
       </div>
-    `
-    )
+    `;
+    })
     .join('') + (filtered.length > 200 ? `<div class="empty-state">يظهر أول 200 من ${filtered.length} — استخدم البحث للوصول السريع.</div>` : '');
+
+  directoryList.querySelectorAll('[data-dir-fav]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rawId = btn.dataset.dirFav;
+      const nid = normalizeId(rawId);
+      const existingIdx = watchlist.findIndex((w) => normalizeId(w.id || '') === nid);
+      if (existingIdx !== -1) {
+        watchlist.splice(existingIdx, 1);
+        showToast('تمت الإزالة من المفضلة');
+      } else {
+        const entry = directory[nid] || { id: rawId, name: '' };
+        watchlist.unshift({
+          uid: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()),
+          id: entry.id,
+          name: entry.name,
+          label: '',
+        });
+        showToast('تمت الإضافة للمفضلة ⭐');
+      }
+      saveJson(STORAGE_WATCHLIST, watchlist);
+      renderWatchlist();
+      renderDirectory();
+      renderResults();
+    });
+  });
 }
 
 dirSearchInput.addEventListener('input', () => renderDirectory());
@@ -1047,6 +1079,60 @@ function initSettings() {
 
   toggleKeyVisBtn.addEventListener('click', () => {
     geminiKeyInput.type = geminiKeyInput.type === 'password' ? 'text' : 'password';
+  });
+
+  const backupAllBtn = $('backupAllBtn');
+  const restoreAllBtn = $('restoreAllBtn');
+  const restoreAllInput = $('restoreAllInput');
+
+  backupAllBtn?.addEventListener('click', () => {
+    const payload = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      watchlist,
+      directory,
+      settings,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'results-extractor-backup.json';
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('تم حفظ النسخة الاحتياطية 💾');
+  });
+
+  restoreAllBtn?.addEventListener('click', () => restoreAllInput?.click());
+  restoreAllInput?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (Array.isArray(data.watchlist)) {
+        watchlist = data.watchlist;
+        saveJson(STORAGE_WATCHLIST, watchlist);
+      }
+      if (data.directory && typeof data.directory === 'object') {
+        directory = data.directory;
+        saveJson(STORAGE_DIRECTORY, directory);
+      }
+      if (data.settings && typeof data.settings === 'object') {
+        settings = { ...settings, ...data.settings };
+        saveJson(STORAGE_SETTINGS, settings);
+        geminiKeyInput.value = settings.geminiKey || '';
+        ocrModeSelect.value = settings.ocrMode || 'auto';
+        normalizeArabicChk.checked = settings.normalizeArabic !== false;
+        partialMatchChk.checked = settings.partialMatch !== false;
+      }
+      renderWatchlist();
+      renderDirectory();
+      renderResults();
+      showToast('تمت استعادة جميع البيانات بنجاح ✅');
+    } catch {
+      showToast('ملف النسخة الاحتياطية غير صالح');
+    }
+    e.target.value = '';
   });
 
   const resetAllDataBtn = $('resetAllDataBtn');

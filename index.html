@@ -204,9 +204,16 @@
         </div>
 
         <div class="card">
-          <h2>🗑️ إدارة البيانات</h2>
-          <p class="card-desc">حذف جميع البيانات المحفوظة (قائمة المفضلة، دليل الطلاب، والإعدادات) من هذا الجهاز.</p>
-          <button type="button" class="btn btn-danger-icon" id="resetAllDataBtn">🗑️ حذف جميع البيانات</button>
+          <h2>🗑️ إدارة البيانات والنسخ الاحتياطي</h2>
+          <p class="card-desc">
+            بيانات التطبيق تُحفظ داخل المتصفح، لذا مسح الكوكيز/بيانات الموقع يحذفها. احفظ نسخة احتياطية في ملف على جهازك لتستعيدها في أي وقت.
+          </p>
+          <div class="mini-actions" style="flex-wrap: wrap;">
+            <button type="button" class="btn btn-sm btn-primary" id="backupAllBtn">💾 تصدير نسخة احتياطية</button>
+            <button type="button" class="btn btn-sm btn-secondary" id="restoreAllBtn">📥 استعادة من ملف</button>
+            <input type="file" id="restoreAllInput" accept=".json" hidden />
+            <button type="button" class="btn btn-danger-icon" id="resetAllDataBtn">🗑️ حذف جميع البيانات</button>
+          </div>
         </div>
       </section>
       <!-- TAB 4: STUDENT DIRECTORY (SEPARATE FROM FAVORITES) -->
