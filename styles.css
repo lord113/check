@@ -768,6 +768,14 @@ details[open] .chevron-icon {
   font-weight: 500;
   border: 1px solid var(--border);
   background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.alert-action-btn {
+  text-decoration: none;
 }
 
 .alert.warning {

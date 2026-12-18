@@ -2245,46 +2245,127 @@ CRITICAL RULES:
     return { name: cleanName || 'google-drive.csv', type: 'text/csv' };
   }
 
+  function base64ToUint8Array(base64) {
+    const clean = String(base64 || '').replace(/\s+/g, '');
+    const binary = atob(clean);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  function extractFilenameFromHeaders(headersObj) {
+    if (!headersObj) return '';
+    let raw = '';
+    if (typeof headersObj.get === 'function') {
+      raw = headersObj.get('x-drive-filename') || headersObj.get('content-disposition') || '';
+    } else {
+      for (const [k, v] of Object.entries(headersObj)) {
+        const lk = k.toLowerCase();
+        if (lk === 'x-drive-filename' || lk === 'content-disposition') {
+          raw = String(v || '');
+          if (lk === 'x-drive-filename') break;
+        }
+      }
+    }
+    if (!raw) return '';
+    const fnMatch = raw.match(/filename\*?=(?:UTF-8''|"?)([^";\r\n"]+)/i);
+    const candidate = fnMatch ? fnMatch[1].trim() : raw.trim();
+    try {
+      return decodeURIComponent(candidate);
+    } catch {
+      return candidate;
+    }
+  }
+
   async function fetchGoogleDriveFile(fileId, onProgress) {
     onProgress?.('جاري تحميل الملف من Google Drive...', 25);
     const downloadUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`;
-    const res = await fetchWithTimeout(
-      downloadUrl,
-      {
-        method: 'GET',
-        credentials: 'omit',
-        referrerPolicy: 'no-referrer',
-      },
-      LIMITS.FETCH_TIMEOUT_MS
-    );
 
-    if (!res.ok) {
-      throw new Error('تعذر تحميل الملف من Google Drive. تأكد إن صلاحية الرابط "أي شخص لديه الرابط" (Anyone with the link).');
+    // Strategy 1: Native Android CapacitorHttp (bypasses browser Sec-Fetch-Mode CORS restriction!)
+    const capHttp = global.Capacitor?.Plugins?.CapacitorHttp;
+    if (capHttp && typeof capHttp.get === 'function') {
+      const capRes = await capHttp.get({
+        url: downloadUrl,
+        responseType: 'arraybuffer',
+        connectTimeout: 20000,
+        readTimeout: 25000,
+      });
+      if (!capRes || capRes.status !== 200 || !capRes.data) {
+        throw new Error('تعذر تحميل الملف من Google Drive. تأكد إن صلاحية الرابط "أي شخص لديه الرابط" (Anyone with the link).');
+      }
+      const bytes = base64ToUint8Array(capRes.data);
+      if (bytes.byteLength === 0) throw new Error('الملف المُحمّل فارغ.');
+      if (bytes.byteLength > LIMITS.MAX_PDF_BYTES) {
+        throw new Error('حجم الملف على Google Drive يتجاوز الحد المسموح (25 ميجابايت).');
+      }
+      const headerName = extractFilenameFromHeaders(capRes.headers);
+      const detected = detectFileFromBytes(bytes, headerName);
+      return new File([bytes], detected.name, { type: detected.type });
     }
 
-    const buf = await res.arrayBuffer();
-    if (buf.byteLength === 0) {
-      throw new Error('الملف المُحمّل فارغ.');
-    }
-    if (buf.byteLength > LIMITS.MAX_PDF_BYTES) {
-      throw new Error('حجم الملف على Google Drive يتجاوز الحد المسموح (25 ميجابايت).');
-    }
-
-    // Try reading filename from Content-Disposition if exposed, otherwise rely on magic bytes
-    const cd = res.headers.get('content-disposition') || '';
-    const fnMatch = cd.match(/filename\*?=(?:UTF-8''|"?)([^";\r\n"]+)/i);
-    let headerName = '';
-    if (fnMatch) {
+    // Strategy 2: Local hardened server.js endpoint (/api/drive?id=...) when running on PC via start.bat
+    if (global.location && /^https?:$/.test(global.location.protocol)) {
       try {
-        headerName = decodeURIComponent(fnMatch[1].trim());
-      } catch {
-        headerName = fnMatch[1].trim();
+        const localRes = await fetchWithTimeout(
+          `./api/drive?id=${encodeURIComponent(fileId)}`,
+          { method: 'GET', credentials: 'same-origin' },
+          LIMITS.FETCH_TIMEOUT_MS
+        );
+        if (localRes.ok) {
+          const buf = await localRes.arrayBuffer();
+          if (buf.byteLength === 0) throw new Error('الملف المُحمّل فارغ.');
+          if (buf.byteLength > LIMITS.MAX_PDF_BYTES) {
+            throw new Error('حجم الملف على Google Drive يتجاوز الحد المسموح (25 ميجابايت).');
+          }
+          const bytes = new Uint8Array(buf);
+          const headerName = extractFilenameFromHeaders(localRes.headers);
+          const detected = detectFileFromBytes(bytes, headerName);
+          return new File([buf], detected.name, { type: detected.type });
+        }
+        if (localRes.status === 502 || localRes.status === 413 || localRes.status === 504) {
+          throw new Error('تعذر تحميل الملف من Google Drive. تأكد إن صلاحية الرابط "أي شخص لديه الرابط" وحجمه أقل من 25 ميجابايت.');
+        }
+      } catch (localErr) {
+        if (localErr && /صلاحية الرابط|حجم الملف|فارغ/.test(localErr.message || '')) {
+          throw localErr;
+        }
+        // Otherwise (404 on static GitHub Pages) fall through cleanly
       }
     }
 
-    const bytes = new Uint8Array(buf);
-    const detected = detectFileFromBytes(bytes, headerName);
-    return new File([buf], detected.name, { type: detected.type });
+    // Strategy 3: Direct browser fetch (Google Drive blocks cross-site browser CORS on static sites like GitHub Pages)
+    try {
+      const res = await fetchWithTimeout(
+        downloadUrl,
+        {
+          method: 'GET',
+          credentials: 'omit',
+          referrerPolicy: 'no-referrer',
+        },
+        LIMITS.FETCH_TIMEOUT_MS
+      );
+      if (res.ok) {
+        const buf = await res.arrayBuffer();
+        if (buf.byteLength === 0) throw new Error('الملف المُحمّل فارغ.');
+        if (buf.byteLength > LIMITS.MAX_PDF_BYTES) {
+          throw new Error('حجم الملف على Google Drive يتجاوز الحد المسموح (25 ميجابايت).');
+        }
+        const bytes = new Uint8Array(buf);
+        const headerName = extractFilenameFromHeaders(res.headers);
+        const detected = detectFileFromBytes(bytes, headerName);
+        return new File([buf], detected.name, { type: detected.type });
+      }
+    } catch {
+      // Blocked by Google Drive browser CORS policy (Sec-Fetch-Mode: cors -> 403)
+    }
+
+    const corsErr = new Error(
+      'Google Drive يمنع سحب ملفات PDF مباشرة من متصفحات الويب (GitHub Pages) بسبب قيود CORS. اضغط الزر بالأسفل لتحميل الملف مباشرة ثم ارفعه هنا — أو استخدم تطبيق الأندرويد (GradeScan.apk) أو التشغيل المحلي (start.bat) للسحب المباشر بضغطة واحدة.'
+    );
+    corsErr.driveDownloadUrl = downloadUrl;
+    throw corsErr;
   }
 
   async function parseGoogleSheetUrl(url, onProgress) {

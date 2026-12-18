@@ -1,10 +1,13 @@
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
+const MAX_DRIVE_PROXY_BYTES = 25 * 1024 * 1024;
+const DRIVE_PROXY_TIMEOUT_MS = 25_000;
 const HAS_WWW = fs.existsSync(path.join(__dirname, 'www', 'index.html'));
 const PUBLIC_ROOT = fs.realpathSync(HAS_WWW ? path.join(__dirname, 'www') : __dirname);
 
@@ -103,12 +106,102 @@ function resolvePublicFile(rawUrl) {
   return { candidate, ext };
 }
 
+function handleDriveProxy(req, res) {
+  let parsed;
+  try {
+    parsed = new URL(req.url, 'http://localhost');
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return;
+  }
+
+  const fileId = String(parsed.searchParams.get('id') || '').trim();
+  if (!/^[a-zA-Z0-9_-]{10,120}$/.test(fileId)) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Invalid Google Drive file ID');
+    return;
+  }
+
+  // Hardcoded destination host (zero SSRF surface, no redirects followed)
+  const upstreamUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`;
+  const upstreamReq = https.get(
+    upstreamUrl,
+    { timeout: DRIVE_PROXY_TIMEOUT_MS, headers: { 'User-Agent': 'GradeScan/2.0' } },
+    (upRes) => {
+      if (upRes.statusCode !== 200) {
+        upRes.resume();
+        res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Could not download public Google Drive file');
+        return;
+      }
+
+      const chunks = [];
+      let total = 0;
+      let aborted = false;
+
+      upRes.on('data', (chunk) => {
+        total += chunk.length;
+        if (total > MAX_DRIVE_PROXY_BYTES) {
+          aborted = true;
+          upRes.destroy();
+          if (!res.headersSent) {
+            res.writeHead(413, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('File exceeds 25MB limit');
+          }
+          return;
+        }
+        chunks.push(chunk);
+      });
+
+      upRes.on('end', () => {
+        if (aborted || res.headersSent) return;
+        const body = Buffer.concat(chunks);
+        const cd = String(upRes.headers['content-disposition'] || '');
+        const fnMatch = cd.match(/filename\*?=(?:UTF-8''|"?)([^";\r\n"]+)/i);
+        const safeName = fnMatch ? fnMatch[1].replace(/[\r\n"\\]/g, '').slice(0, 120) : '';
+        const outHeaders = { 'Content-Type': 'application/octet-stream' };
+        if (safeName) outHeaders['X-Drive-Filename'] = safeName;
+        res.writeHead(200, outHeaders);
+        res.end(req.method === 'HEAD' ? undefined : body);
+      });
+
+      upRes.on('error', () => {
+        if (!res.headersSent) {
+          res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Upstream error');
+        }
+      });
+    }
+  );
+
+  upstreamReq.on('timeout', () => {
+    upstreamReq.destroy();
+    if (!res.headersSent) {
+      res.writeHead(504, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Upstream timeout');
+    }
+  });
+
+  upstreamReq.on('error', () => {
+    if (!res.headersSent) {
+      res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Upstream connection failed');
+    }
+  });
+}
+
 const server = http.createServer((req, res) => {
   setSecurityHeaders(res);
 
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8', Allow: 'GET, HEAD' });
     res.end('Method Not Allowed');
+    return;
+  }
+
+  if (String(req.url || '').startsWith('/api/drive?')) {
+    handleDriveProxy(req, res);
     return;
   }
 

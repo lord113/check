@@ -229,14 +229,33 @@ function setProgress(active, text = '', percent = 0) {
   progressBar.style.width = `${Math.min(100, Math.max(0, percent))}%`;
 }
 
-function showAlert(type, msg) {
+function showAlert(type, msg, actionLink = null) {
   if (!msg) {
     statusAlert.className = 'alert hidden';
     statusAlert.textContent = '';
     return;
   }
   statusAlert.className = `alert ${type}`;
-  statusAlert.textContent = msg;
+  statusAlert.textContent = '';
+
+  const p = document.createElement('div');
+  p.textContent = msg;
+  statusAlert.appendChild(p);
+
+  // Allowlist safe HTTPS Google Drive download link only (never arbitrary URLs!)
+  if (
+    actionLink &&
+    typeof actionLink.url === 'string' &&
+    actionLink.url.startsWith('https://drive.usercontent.google.com/download?')
+  ) {
+    const a = document.createElement('a');
+    a.href = actionLink.url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.className = 'btn btn-sm btn-primary alert-action-btn';
+    a.textContent = actionLink.label || 'تحميل الملف مباشرة من Google Drive';
+    statusAlert.appendChild(a);
+  }
 }
 
 // Reusable inline SVG vector icons (Lucide-style, zero structural emojis)
@@ -1541,7 +1560,14 @@ async function handleSheetUrl() {
     renderResults();
   } catch (err) {
     console.error(err);
-    showAlert('error', err.message || 'تعذر جلب البيانات من الرابط.');
+    if (err && err.driveDownloadUrl) {
+      showAlert('warning', err.message, {
+        url: err.driveDownloadUrl,
+        label: checkLang === 'en' ? 'Download file directly from Google Drive' : 'تحميل الملف مباشرة من Google Drive',
+      });
+    } else {
+      showAlert('error', err.message || 'تعذر جلب البيانات من الرابط.');
+    }
   } finally {
     appendMode = false;
     setProgress(false);
