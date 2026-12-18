@@ -1,4 +1,4 @@
-const CACHE_NAME = 'results-extractor-v8';
+const CACHE_NAME = 'results-extractor-v9';
 const ASSETS = [
   './',
   './index.html',

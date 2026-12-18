@@ -273,6 +273,8 @@ const SVG_PATHS = {
   table: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>',
   cards: '<rect width="18" height="7" x="3" y="3" rx="2"/><rect width="18" height="7" x="3" y="14" rx="2"/>',
   trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+  chevronLeft: '<polyline points="15 18 9 12 15 6"/>',
+  chevronRight: '<polyline points="9 18 15 12 9 6"/>',
 };
 
 function iconSvg(name, extraCls = 'ui-icon-sm') {
@@ -868,14 +870,33 @@ function renderTableView(visible) {
     ? `<span class="table-auto-badge">${iconSvg('checkCircle')}<span>${isEn ? 'Total auto-calculated' : 'تم جمع الدرجات وحساب المجموع تلقائياً'}</span></span>`
     : '';
   const renameHint = `<span class="table-hint-inline">${iconSvg('edit')}<span>${isEn ? 'Tap any column header to rename' : 'اضغط على عنوان أي عمود لتعديل اسمه'}</span></span>`;
+  const scrollControls = isEn
+    ? `
+    <div class="table-scroll-controls hidden" id="tableScrollControls">
+      <button type="button" class="btn btn-sm btn-outline table-scroll-btn" data-table-scroll="left" title="Scroll left">${iconSvg('chevronLeft')}<span>Left</span></button>
+      <button type="button" class="btn btn-sm btn-outline table-scroll-btn" data-table-scroll="right" title="Scroll right"><span>Right</span>${iconSvg('chevronRight')}</button>
+    </div>
+  `
+    : `
+    <div class="table-scroll-controls hidden" id="tableScrollControls">
+      <button type="button" class="btn btn-sm btn-outline table-scroll-btn" data-table-scroll="right" title="تمرير لليمين">${iconSvg('chevronRight')}<span>يمين</span></button>
+      <button type="button" class="btn btn-sm btn-outline table-scroll-btn" data-table-scroll="left" title="تمرير لليسار"><span>يسار</span>${iconSvg('chevronLeft')}</button>
+    </div>
+  `;
 
   resultsList.innerHTML = `
     <div class="table-info-bar">
-      ${autoBadge}
-      ${renameHint}
+      <div class="table-info-left">
+        ${autoBadge}
+        ${renameHint}
+      </div>
+      ${scrollControls}
     </div>
-    <div class="grades-table-wrap">
-      <table class="grades-table">
+    <div class="table-top-scroll hidden" id="tableTopScroll" aria-hidden="true">
+      <div class="table-top-scroll-inner" id="tableTopScrollInner"></div>
+    </div>
+    <div class="grades-table-wrap" id="gradesTableWrap">
+      <table class="grades-table" id="gradesTableEl">
         <thead>
           <tr>${headerCells}</tr>
         </thead>
@@ -884,6 +905,77 @@ function renderTableView(visible) {
       </table>
     </div>
   `;
+
+  // Sync top horizontal scrollbar + quick left/right buttons + Shift+Wheel horizontal scroll
+  const tableWrap = $('gradesTableWrap');
+  const tableEl = $('gradesTableEl');
+  const topScroll = $('tableTopScroll');
+  const topScrollInner = $('tableTopScrollInner');
+  const scrollCtrlBox = $('tableScrollControls');
+
+  if (tableWrap && tableEl && topScroll && topScrollInner) {
+    const syncTopMetrics = () => {
+      const hasOverflow = tableWrap.scrollWidth > tableWrap.clientWidth + 4;
+      topScroll.classList.toggle('hidden', !hasOverflow);
+      scrollCtrlBox?.classList.toggle('hidden', !hasOverflow);
+      if (hasOverflow) {
+        topScrollInner.style.width = `${tableEl.scrollWidth}px`;
+        topScroll.scrollLeft = tableWrap.scrollLeft;
+      }
+    };
+
+    let syncingFromWrap = false;
+    let syncingFromTop = false;
+    tableWrap.addEventListener('scroll', () => {
+      if (syncingFromTop) return;
+      syncingFromWrap = true;
+      topScroll.scrollLeft = tableWrap.scrollLeft;
+      syncingFromWrap = false;
+    });
+    topScroll.addEventListener('scroll', () => {
+      if (syncingFromWrap) return;
+      syncingFromTop = true;
+      tableWrap.scrollLeft = topScroll.scrollLeft;
+      syncingFromTop = false;
+    });
+
+    // Shift + MouseWheel scrolls horizontally while mouse is anywhere on the table
+    tableWrap.addEventListener(
+      'wheel',
+      (e) => {
+        if (e.shiftKey && Math.abs(e.deltaY) > 0 && tableWrap.scrollWidth > tableWrap.clientWidth + 4) {
+          e.preventDefault();
+          tableWrap.scrollLeft += e.deltaY;
+        }
+      },
+      { passive: false }
+    );
+
+    resultsList.querySelectorAll('[data-table-scroll]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const dir = btn.dataset.tableScroll;
+        const step = Math.max(220, Math.round(tableWrap.clientWidth * 0.55));
+        const delta = dir === 'left' ? -step : step;
+        if (typeof tableWrap.scrollBy === 'function') {
+          tableWrap.scrollBy({ left: delta, behavior: 'smooth' });
+        } else {
+          tableWrap.scrollLeft += delta;
+        }
+      });
+    });
+
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(syncTopMetrics);
+      ro.observe(tableWrap);
+      ro.observe(tableEl);
+    }
+
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(syncTopMetrics);
+    } else {
+      syncTopMetrics();
+    }
+  }
 
   resultsList.querySelectorAll('[data-rename-col]').forEach((th) => {
     th.addEventListener('click', () => {
@@ -1066,6 +1158,37 @@ function getGradeEval(resultStr, maxPossible) {
   return { pct, tier: 'ضعيف', cls: 'tier-weak' };
 }
 
+function getComponentColumnStats(rows) {
+  const compCols = extractedColumns.filter((c) => !c.isTotal);
+  const activeCols = [];
+  const ungradedCols = [];
+
+  for (const c of compCols) {
+    const cVals = rows
+      .map((r) => (r.scores ? r.scores[c.key] : null))
+      .filter((v) => isNumericVal(v))
+      .map((v) => parseFloat(normalizeDigits(String(v)).trim()));
+
+    if (cVals.length === 0) {
+      ungradedCols.push(c);
+      continue;
+    }
+
+    const cMax = Math.max(...cVals);
+    const cMin = Math.min(...cVals);
+    // Exclude columns with no grades entered yet (all 0s) or non-grade giant numbers
+    if (cMax <= 0 || cMax > 500) {
+      ungradedCols.push(c);
+      continue;
+    }
+
+    const cAvg = cVals.reduce((a, b) => a + b, 0) / cVals.length;
+    activeCols.push({ col: c, avg: cAvg, max: cMax, min: cMin, count: cVals.length });
+  }
+
+  return { compCols, activeCols, ungradedCols };
+}
+
 function computeStats(rows) {
   const nums = [];
   for (const r of rows) {
@@ -1078,7 +1201,17 @@ function computeStats(rows) {
 
   const maxFound = Math.max(...nums);
   const minFound = Math.min(...nums);
-  const autoMax = detectedMaxGrade && detectedMaxGrade >= maxFound ? detectedMaxGrade : detectMaxGrade(maxFound);
+  const { activeCols, ungradedCols } = getComponentColumnStats(rows);
+
+  let autoMax = detectedMaxGrade && detectedMaxGrade >= maxFound ? detectedMaxGrade : detectMaxGrade(maxFound);
+  // If some columns are ungraded yet (e.g. "تحريري نهائي" all 0s) and header max is inflated (e.g. 100 vs 50),
+  // compute autoMax from the active graded components so percentages & tiers reflect actual performance!
+  if (ungradedCols.length > 0 && maxFound > 0 && autoMax >= maxFound * 1.4) {
+    const allActiveHaveMax = activeCols.length > 0 && activeCols.every((a) => typeof a.col.maxMark === 'number' && a.col.maxMark > 0);
+    const activeSumMax = allActiveHaveMax ? activeCols.reduce((s, a) => s + a.col.maxMark, 0) : null;
+    autoMax = activeSumMax && activeSumMax >= maxFound ? activeSumMax : detectMaxGrade(maxFound);
+  }
+
   const maxPossible = customMaxGrade && customMaxGrade > 0 ? customMaxGrade : autoMax;
   const total = nums.length;
   const sum = nums.reduce((a, b) => a + b, 0);
@@ -1199,20 +1332,12 @@ function renderStats(rows) {
     })
     .join('');
 
-  const compCols = extractedColumns.filter((c) => !c.isTotal);
+  const { activeCols, ungradedCols } = getComponentColumnStats(rows);
   const colBreakdownCardHtml =
-    compCols.length >= 2
+    activeCols.length >= 2 || (activeCols.length >= 1 && ungradedCols.length > 0)
       ? (() => {
-          const boxes = compCols
-            .map((c) => {
-              const cVals = rows
-                .map((r) => (r.scores ? r.scores[c.key] : null))
-                .filter((v) => isNumericVal(v))
-                .map((v) => parseFloat(normalizeDigits(String(v)).trim()));
-              if (cVals.length === 0) return '';
-              const cAvg = cVals.reduce((a, b) => a + b, 0) / cVals.length;
-              const cMax = Math.max(...cVals);
-              const cMin = Math.min(...cVals);
+          const boxes = activeCols
+            .map(({ col: c, avg: cAvg, max: cMax, min: cMin }) => {
               const sub = c.maxMark
                 ? `من ${fmt(c.maxMark)} • أعلى ${fmt(cMax)}`
                 : `أعلى ${fmt(cMax)} / أقل ${fmt(cMin)}`;
@@ -1224,10 +1349,13 @@ function renderStats(rows) {
                 </div>
               `;
             })
-            .filter(Boolean)
             .join('');
+          const skippedNote =
+            ungradedCols.length > 0
+              ? `<p class="col-stats-note">بنود لم تُرصد درجاتها بعد (مستبعدة من الإحصائيات): ${ungradedCols.map((u) => escapeHtml(u.label)).join('، ')}</p>`
+              : '';
           return boxes
-            ? `<div class="stats-card"><h3>${iconSvg('layers')}<span>متوسط كل بند</span></h3><div class="col-stats-grid">${boxes}</div></div>`
+            ? `<div class="stats-card"><h3>${iconSvg('layers')}<span>متوسط كل بند</span></h3><div class="col-stats-grid">${boxes}</div>${skippedNote}</div>`
             : '';
         })()
       : '';

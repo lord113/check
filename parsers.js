@@ -422,18 +422,34 @@
     return /^(?:م|م\.|ت|#|no|no\.|num|sr|sr\.|s\.?n\.?|seq|مسلسل|التسلسل|الترتيب|العدد)$/.test(n);
   }
 
-  function isIdHeader(label) {
+  function isCourseOrMetaHeader(label) {
     const n = normArKey(label);
     if (!n) return false;
     return hasWordMatch(
       n,
-      'id|student\\s*id|stu\\s*id|roll|roll\\s*no|code|seat|seat\\s*no|bn|رقم\\s*جامعي|الرقم\\s*الجامعي|الرقم\\s*الجام|رقم\\s*الجلوس|الرقم\\s*الاكاديمي|الرقم\\s*القومي|كود\\s*الطالب|الكود|كود|رقم\\s*الطالب|رقم\\s*الكشف|الرقم'
+      'رقم\\s*المقرر|كود\\s*المقرر|رمز\\s*المقرر|اسم\\s*المقرر|رقم\\s*الماده|كود\\s*الماده|رمز\\s*الماده|اسم\\s*الماده|رقم\\s*الشعبه|كود\\s*الشعبه|الشعبه|رقم\\s*السكشن|السكشن|رقم\\s*المجموعه|المجموعه|رقم\\s*الفرقه|الفرقه|المستوي|كود\\s*القسم|رقم\\s*القسم|القسم|كود\\s*الكليه|رقم\\s*الكليه|الكليه|كود\\s*البرنامج|رقم\\s*البرنامج|البرنامج|كود\\s*الفصل|رقم\\s*الفصل|الفصل\\s*الدراسي|العام\\s*الجامعي|السنه\\s*الدراسيه|الترم|التخصص|اللائحه|الحاله|حاله\\s*القيد|ملاحظات|الملاحظات|ملاحظه|course\\s*code|course\\s*id|course\\s*no|course\\s*number|course\\s*name|subject\\s*code|subject\\s*id|section\\s*no|group\\s*no|term\\s*code|semester|academic\\s*year|department|dept|faculty|program|major|level|grade\\s*level|status|notes|note|remark|remarks|comment|comments'
     );
+  }
+
+  function isStrongStudentIdHeader(label) {
+    const n = normArKey(label);
+    if (!n || isCourseOrMetaHeader(label)) return false;
+    return hasWordMatch(
+      n,
+      'student\\s*id|stu\\s*id|roll\\s*no|seat\\s*no|رقم\\s*جامعي|الرقم\\s*الجامعي|الرقم\\s*الجام|رقم\\s*الجلوس|الرقم\\s*الاكاديمي|الرقم\\s*القومي|كود\\s*الطالب|رقم\\s*الطالب|رقم\\s*الكشف'
+    );
+  }
+
+  function isIdHeader(label) {
+    const n = normArKey(label);
+    if (!n || isCourseOrMetaHeader(label)) return false;
+    if (isStrongStudentIdHeader(label)) return true;
+    return hasWordMatch(n, 'id|roll|code|seat|bn|الكود|كود|الرقم|رقم');
   }
 
   function isNameHeader(label) {
     const n = normArKey(label);
-    if (!n) return false;
+    if (!n || isCourseOrMetaHeader(label)) return false;
     return hasWordMatch(
       n,
       'name|student\\s*name|full\\s*name|student|الاسم|اسم|اسم\\s*الطالب|اسم\\s*الطالبه|الاسماء|الطالب|الطالبه'
@@ -442,7 +458,7 @@
 
   function isTotalHeader(label) {
     const n = normArKey(label);
-    if (!n) return false;
+    if (!n || isCourseOrMetaHeader(label)) return false;
     return hasWordMatch(
       n,
       'total|sum|grand\\s*total|overall|final\\s*total|المجموع|مجموع|الاجمالي|اجمالي|المجموع\\s*الكلي|الاجمالي\\s*الكلي|اجمالي\\s*اعمال\\s*السنه|مجموع\\s*اعمال\\s*السنه|اجمالي\\s*الدرجات|مجموع\\s*الدرجات|الكل|الكلي|المحصله|الدرجه\\s*الكليه|الدرجه\\s*النهائيه'
@@ -460,25 +476,26 @@
 
   function isGradeHeader(label) {
     const n = normArKey(label);
-    if (!n) return false;
+    if (!n || isCourseOrMetaHeader(label)) return false;
     if (isTotalHeader(label) || isYearworkHeader(label)) return true;
     return hasWordMatch(
       n,
-      'quiz\\s*\\d*|q\\s*\\d+|midterm\\s*\\d*|mid\\s*\\d*|final|practical|prac|lab\\s*\\d*|oral|project|proj|sheet\\s*\\d*|assignment\\s*\\d*|assign\\s*\\d*|hw\\s*\\d*|homework|task\\s*\\d*|bonus|extra|attendance|attend|activity|participation|exam\\s*\\d*|test\\s*\\d*|mark|marks|grade|grades|score|result|degree|eval|evaluation|report|research|presentation|section|sec|عملي|العملي|عم|شفوي|الشفوي|شفهي|الشفهي|بروجكت|البروجكت|مشروع|المشروع|كويز\\s*\\d*|الكويز\\s*\\d*|اختبار\\s*\\d*|امتحان\\s*\\d*|ميدتيرم|الميدتيرم|ميد\\s*تيرم|ميد|فاينل|الفاينل|نهائي|النهائي|تحريري|التحريري|تطبيق|تطبيقات|التطبيقات|معمل|المعمل|لاب\\s*\\d*|اللاب|شيت\\s*\\d*|الشيت|واجب|واجبات|تكليف|تكليفات|نشاط|النشاط|حضور|الحضور|غياب|الغياب|بونص|اضافي|بحث|البحث|تقرير|التقرير|عرض|درجه|الدرجه|درجات|الدرجات|نتيجه|النتيجه|تقدير|التقدير'
+      'quiz\\s*\\d*|q\\s*\\d+|midterm\\s*\\d*|mid\\s*\\d*|final|practical|prac|lab\\s*\\d*|oral|project|proj|sheet\\s*\\d*|assignment\\s*\\d*|assign\\s*\\d*|hw\\s*\\d*|homework|task\\s*\\d*|bonus|extra|attendance|attend|activity|participation|exam\\s*\\d*|test\\s*\\d*|mark|marks|grade|grades|score|result|degree|eval|evaluation|report|research|presentation|عملي|العملي|عم|شفوي|الشفوي|شفهي|الشفهي|بروجكت|البروجكت|مشروع|المشروع|كويز\\s*\\d*|الكويز\\s*\\d*|اختبار\\s*\\d*|امتحان\\s*\\d*|منتصف\\s*الفصل|نصف\\s*الفصل|نصف\\s*الترم|ميدتيرم|الميدتيرم|ميد\\s*تيرم|ميد|فاينل|الفاينل|نهائي|النهائي|تحريري|التحريري|تطبيق|تطبيقات|التطبيقات|معمل|المعمل|لاب\\s*\\d*|اللاب|شيت\\s*\\d*|الشيت|واجب|واجبات|تكليف|تكليفات|نشاط|النشاط|حضور|الحضور|غياب|الغياب|بونص|اضافي|بحث|البحث|تقرير|التقرير|عرض|درجه|الدرجه|درجات|الدرجات|نتيجه|النتيجه|تقدير|التقدير'
     );
   }
 
   function isAnyHeaderCell(label) {
-    return isSerialHeader(label) || isIdHeader(label) || isNameHeader(label) || isGradeHeader(label);
+    return (
+      isSerialHeader(label) ||
+      isCourseOrMetaHeader(label) ||
+      isIdHeader(label) ||
+      isNameHeader(label) ||
+      isGradeHeader(label)
+    );
   }
 
   function isNotesOrMetaHeader(label) {
-    const n = normArKey(label);
-    if (!n) return false;
-    return hasWordMatch(
-      n,
-      'notes|note|remark|remarks|comment|comments|status|group|section|sec|dept|department|level|grade\\s*level|ملاحظات|الملاحظات|ملاحظه|الحاله|المجموعه|السكشن|الشعبه|القسم|الفرقه|المستوي'
-    );
+    return isCourseOrMetaHeader(label);
   }
 
   function extractMaxMark(label = '') {
@@ -1359,9 +1376,9 @@
       const anchors = headerAnchor.cells.map((c, idx) => {
         let role = 'grade';
         if (isSerialHeader(c.str)) role = 'serial';
+        else if (isCourseOrMetaHeader(c.str)) role = 'ignore';
         else if (isIdHeader(c.str)) role = 'id';
         else if (isNameHeader(c.str)) role = 'name';
-        else if (isNotesOrMetaHeader(c.str) && !isGradeHeader(c.str)) role = 'ignore';
         return {
           idx,
           x: c.x,
@@ -1520,7 +1537,15 @@
     const rawLines = normalizeDigits(cleanUnicodeAndBidi(boundedText))
       .split(/\r?\n/)
       .slice(0, LIMITS.MAX_LINES)
-      .map((l) => fixArabicPdfText(l).trim())
+      .map((l) =>
+        l.includes('\t')
+          ? l
+              .split('\t')
+              .map((cell) => fixArabicPdfText(cell).trim())
+              .join('\t')
+              .trim()
+          : fixArabicPdfText(l).trim()
+      )
       .filter((l) => l.length > 1);
 
     // Phase 1: Check if input is a structured delimited table (tabs / pipes / wide spacing) with a header row
@@ -1590,8 +1615,8 @@
         idToken = numTokens[0];
       }
 
-      // Remaining tokens after removing ID
-      let gradeTokens = matches.filter((t) => t !== idToken);
+      // Remaining tokens after removing ID (drop extra 5+ digit course/meta codes > 500 that cannot be exam grades!)
+      let gradeTokens = matches.filter((t) => t !== idToken && !(t.isNum && parseFloat(t.val) > 500));
 
       if (idToken && gradeTokens.length >= 2) {
         const beforeId = gradeTokens.filter((t) => t.end <= idToken.start);
@@ -1727,41 +1752,88 @@
       let nameCol = -1;
       const serialCols = new Set();
       const ignoreCols = new Set();
+      const idCandidates = [];
       const gradeCols = [];
 
       headerRow.forEach((cell, idx) => {
         if (!cell) return;
         if (isSerialHeader(cell)) {
           serialCols.add(idx);
-        } else if (idCol === -1 && isIdHeader(cell)) {
-          idCol = idx;
+        } else if (isCourseOrMetaHeader(cell)) {
+          ignoreCols.add(idx);
+        } else if (isIdHeader(cell)) {
+          idCandidates.push({ idx, cell });
         } else if (nameCol === -1 && isNameHeader(cell)) {
           nameCol = idx;
-        } else if (isNotesOrMetaHeader(cell) && !isGradeHeader(cell)) {
-          ignoreCols.add(idx);
         } else if (isGradeHeader(cell)) {
           gradeCols.push({ idx, label: formatColumnLabel(cell) });
         }
       });
 
-      // Also include any unlabeled or custom-named columns that contain mostly numeric grades
+      // Pick the true Student ID column among all ID-like candidates using header specificity + value uniqueness!
+      if (idCandidates.length > 0) {
+        let bestIdScore = -Infinity;
+        for (const cand of idCandidates) {
+          let score = isStrongStudentIdHeader(cand.cell) ? 12 : 4;
+          const samples = matrix
+            .slice(dataStartIdx, dataStartIdx + 30)
+            .map((r) => normalizeDigits(String(r?.[cand.idx] ?? '')).replace(/\s+/g, '').trim())
+            .filter(Boolean);
+          if (samples.length >= 3) {
+            const uniqueCount = new Set(samples).size;
+            const uniqueRatio = uniqueCount / samples.length;
+            if (uniqueCount === 1) score -= 20; // Constant course/section code repeated on every row!
+            else if (uniqueRatio >= 0.7) score += 8;
+          }
+          const digitLens = samples.filter((s) => /^\d+$/.test(s)).map((s) => s.length);
+          if (digitLens.length > 0) {
+            const medLen = digitLens.sort((a, b) => a - b)[Math.floor(digitLens.length / 2)];
+            if (medLen >= 7) score += 6;
+          }
+          if (score > bestIdScore) {
+            bestIdScore = score;
+            idCol = cand.idx;
+          }
+        }
+        // Any other non-selected ID/code candidate is metadata, NEVER a grade column!
+        for (const cand of idCandidates) {
+          if (cand.idx !== idCol) ignoreCols.add(cand.idx);
+        }
+      }
+
+      // Also include any unlabeled or custom-named columns that contain genuine numeric grades (NEVER IDs or course codes!)
       const maxCols = Math.max(headerRow.length, ...matrix.slice(dataStartIdx, dataStartIdx + 20).map((r) => (r || []).length));
       const claimed = new Set([idCol, nameCol, ...serialCols, ...ignoreCols, ...gradeCols.map((g) => g.idx)]);
       for (let c = 0; c < maxCols; c++) {
         if (claimed.has(c)) continue;
+        const colHeader = headerRow[c] || '';
+        if (colHeader && (isCourseOrMetaHeader(colHeader) || isIdHeader(colHeader) || isSerialHeader(colHeader) || isNameHeader(colHeader))) {
+          ignoreCols.add(c);
+          continue;
+        }
         const sampleVals = matrix
           .slice(dataStartIdx, dataStartIdx + 25)
           .map((r) => cleanGradeCell(String(r?.[c] ?? '')))
           .filter((v) => v !== '—');
         if (sampleVals.length === 0) continue;
-        const numericCount = sampleVals.filter((v) => isNumericGrade(v) || v === 'غ').length;
-        if (numericCount / sampleVals.length >= 0.7 && !isSequentialSerialColumn(sampleVals)) {
-          gradeCols.push({
-            idx: c,
-            label: formatColumnLabel(headerRow[c] || '') || `درجة ${gradeCols.length + 1}`,
-            isGenericLabel: !headerRow[c],
-          });
+        const numericVals = sampleVals.filter((v) => isNumericGrade(v));
+        const numericOrAbsent = sampleVals.filter((v) => isNumericGrade(v) || v === 'غ').length;
+        if (numericOrAbsent / sampleVals.length < 0.7 || isSequentialSerialColumn(sampleVals)) continue;
+
+        // Reject columns that look like IDs or course codes (numbers > 500 or 5+ digit constants!)
+        const parsedNums = numericVals.map((v) => parseFloat(v)).sort((a, b) => a - b);
+        if (parsedNums.length > 0) {
+          const medVal = parsedNums[Math.floor(parsedNums.length / 2)];
+          if (medVal > 500) continue;
+          const uniqueCount = new Set(numericVals).size;
+          if (numericVals.length >= 4 && uniqueCount === 1 && medVal >= 100) continue;
         }
+
+        gradeCols.push({
+          idx: c,
+          label: formatColumnLabel(colHeader) || `درجة ${gradeCols.length + 1}`,
+          isGenericLabel: !colHeader,
+        });
       }
 
       // Sort grade columns by index; if sheet is visually reversed (ID/Name on the right of grades), reverse grade order

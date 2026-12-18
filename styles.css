@@ -990,6 +990,64 @@ details[open] .chevron-icon {
   color: var(--text-muted);
 }
 
+.table-info-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.table-scroll-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.table-scroll-btn {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 0.76rem;
+  gap: 4px;
+}
+
+.table-top-scroll {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  height: 16px;
+  margin-bottom: -2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) var(--surface-2);
+}
+
+.table-top-scroll::-webkit-scrollbar,
+.grades-table-wrap::-webkit-scrollbar {
+  height: 10px;
+  width: 10px;
+}
+
+.table-top-scroll::-webkit-scrollbar-track,
+.grades-table-wrap::-webkit-scrollbar-track {
+  background: var(--surface-2);
+  border-radius: var(--radius-pill);
+}
+
+.table-top-scroll::-webkit-scrollbar-thumb,
+.grades-table-wrap::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--surface-2);
+}
+
+.table-top-scroll::-webkit-scrollbar-thumb:hover,
+.grades-table-wrap::-webkit-scrollbar-thumb:hover {
+  background: var(--primary);
+}
+
+.table-top-scroll-inner {
+  height: 1px;
+}
+
 .table-auto-badge {
   display: inline-flex;
   align-items: center;
@@ -1013,13 +1071,15 @@ details[open] .chevron-icon {
 
 .grades-table-wrap {
   width: 100%;
-  overflow-x: auto;
+  max-height: min(68vh, 620px);
+  overflow: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: contain;
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-sm);
+  scrollbar-width: thin;
 }
 
 .grades-table {
@@ -1633,9 +1693,10 @@ textarea:focus {
 .col-stat-val {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 1.15rem;
+  font-size: clamp(0.95rem, 2vw, 1.15rem);
   font-weight: 700;
   color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .col-stat-sub {
@@ -1643,6 +1704,14 @@ textarea:focus {
   color: var(--primary);
   font-weight: 500;
   margin-top: 3px;
+}
+
+.col-stats-note {
+  margin-top: var(--space-3);
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  padding-top: var(--space-2);
+  border-top: 1px dashed var(--border);
 }
 
 .dist-row {
@@ -1892,6 +1961,12 @@ textarea:focus {
 
   .app-header {
     padding-inline: var(--space-6);
+  }
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --max-w: 1180px;
   }
 }
 

@@ -39,14 +39,14 @@
 
       let matchedItem = null;
       for (const w of normList) {
-        if (w.id) {
-          // When an ID is saved, match strictly by ID (name is treated as a label/reference)
-          if (rowId && rowId === w.id) {
+        if (w.id && rowId && rowId !== '—') {
+          // When both row and saved entry have an ID, match strictly by ID
+          if (rowId === w.id) {
             matchedItem = w.raw;
             break;
           }
         } else if (w.name && rowName) {
-          // Only match by name when no ID was provided for this saved entry
+          // Match by name when either the saved entry or the scanned row has no ID
           if (rowName === w.name || (options.partialMatch && rowName.includes(w.name))) {
             matchedItem = w.raw;
             break;
