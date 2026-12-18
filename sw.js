@@ -1,4 +1,4 @@
-const CACHE_NAME = 'results-extractor-v2';
+const CACHE_NAME = 'results-extractor-v7';
 const ASSETS = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ const ASSETS = [
   './parsers.js',
   './matcher.js',
   './manifest.json',
+  './icon-512.png',
   './icon.svg'
 ];
 
@@ -35,8 +36,10 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(event.request)
       .then((res) => {
-        const clone = res.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        if (res && res.ok && res.type === 'basic') {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        }
         return res;
       })
       .catch(() => caches.match(event.request).then((cached) => cached || caches.match('./index.html')))

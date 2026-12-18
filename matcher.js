@@ -18,7 +18,7 @@
     if (normalizeLetters) {
       s = s
         .replace(/[أإآٱ]/g, 'ا')
-        .replace(/ة/g, 'ه')
+        .replace(/[ةە]/g, 'ه')
         .replace(/ى/g, 'ي')
         .replace(/ؤ/g, 'و')
         .replace(/ئ/g, 'ي');

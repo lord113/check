@@ -8,6 +8,9 @@
     parseRawText,
     parseGoogleSheetUrl,
     extractFilesFromZip,
+    normalizeParsedOutput,
+    cleanStudentName,
+    sanitizeDirectoryEntry,
   } = window.REParsers;
 
 const STORAGE_WATCHLIST = 're_watchlist_v1';
@@ -24,10 +27,14 @@ let settings = loadJson(STORAGE_SETTINGS, {
   partialMatch: true,
 });
 let extractedRows = [];
-let loadedSources = []; // [{ title, rows }]
+let extractedColumns = []; // [{ key, label, maxMark, isTotal, computed? }]
+let loadedSources = []; // [{ title, columns, rows, maxPossible }]
 let appendMode = false;
 let currentFilter = 'matched'; // 'matched' | 'all' | 'stats'
+let viewMode = 'auto'; // 'auto' | 'table' | 'cards'
+let columnLabelOverrides = {};
 let currentFileMeta = '';
+let detectedMaxGrade = null;
 let customMaxGrade = null;
 let deferredInstallPrompt = null;
 
@@ -62,6 +69,9 @@ const filterStatsBtn = $('filterStatsBtn');
 const matchedCountEl = $('matchedCount');
 const allCountEl = $('allCount');
 const fileMetaText = $('fileMetaText');
+const viewToggleGroup = $('viewToggleGroup');
+const viewTableBtn = $('viewTableBtn');
+const viewCardsBtn = $('viewCardsBtn');
 const addMoreFileBtn = $('addMoreFileBtn');
 const sourcesBar = $('sourcesBar');
 const copyResultsBtn = $('copyResultsBtn');
@@ -89,6 +99,90 @@ const partialMatchChk = $('partialMatchChk');
 const installPwaBtn = $('installPwaBtn');
 const toastEl = $('toast');
 
+const MAX_JSON_IMPORT_BYTES = 2 * 1024 * 1024;
+const MAX_BATCH_FILES = 30;
+const MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024;
+const FORBIDDEN_OBJ_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function clampStr(v, maxLen) {
+  return String(v ?? '').trim().slice(0, maxLen);
+}
+
+function validateWatchlistData(raw) {
+  if (!Array.isArray(raw)) throw new Error('صيغة القائمة غير صالحة.');
+  return raw
+    .slice(0, 2000)
+    .filter((item) => item && typeof item === 'object' && !Array.isArray(item))
+    .map((item, idx) => {
+      const id = normalizeDigits(clampStr(item.id, 40));
+      const name = clampStr(item.name, 120);
+      const label = clampStr(item.label, 60);
+      const uid = clampStr(item.uid, 64) || `w_${Date.now()}_${idx}`;
+      return { uid, id, name, label };
+    })
+    .filter((item) => item.id || item.name);
+}
+
+function validateDirectoryData(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('صيغة دليل الطلاب غير صالحة.');
+  }
+  const clean = Object.create(null);
+  let count = 0;
+  for (const [k, val] of Object.entries(raw)) {
+    if (count >= 10000) break;
+    if (FORBIDDEN_OBJ_KEYS.has(k) || !val || typeof val !== 'object' || Array.isArray(val)) continue;
+    const entry = sanitizeDirectoryEntry(val.id || k, val.name);
+    if (!entry) continue;
+    const safeKey = normalizeId(entry.id);
+    if (!safeKey || FORBIDDEN_OBJ_KEYS.has(safeKey)) continue;
+    clean[safeKey] = entry;
+    count++;
+  }
+  return Object.assign({}, clean);
+}
+
+function sanitizeStoredDirectory() {
+  if (!directory || typeof directory !== 'object' || Array.isArray(directory)) {
+    directory = {};
+    saveJson(STORAGE_DIRECTORY, directory);
+    return;
+  }
+  const beforeCount = Object.keys(directory).length;
+  const cleaned = validateDirectoryData(directory);
+  const afterCount = Object.keys(cleaned).length;
+  const changed =
+    beforeCount !== afterCount ||
+    Object.keys(cleaned).some(
+      (k) => !directory[k] || directory[k].name !== cleaned[k].name || directory[k].id !== cleaned[k].id
+    );
+  directory = cleaned;
+  if (changed) {
+    saveJson(STORAGE_DIRECTORY, directory);
+  }
+}
+
+function validateSettingsData(raw, currentSettings) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return currentSettings;
+  const allowedModes = new Set(['auto', 'gemini', 'tesseract']);
+  return {
+    // Preserve existing local API key; never overwrite with untrusted/absent backup key
+    geminiKey: currentSettings.geminiKey || '',
+    ocrMode: allowedModes.has(raw.ocrMode) ? raw.ocrMode : currentSettings.ocrMode || 'auto',
+    normalizeArabic: typeof raw.normalizeArabic === 'boolean' ? raw.normalizeArabic : currentSettings.normalizeArabic !== false,
+    partialMatch: typeof raw.partialMatch === 'boolean' ? raw.partialMatch : currentSettings.partialMatch !== false,
+  };
+}
+
+// Neutralize spreadsheet formula injection (=, +, @, or leading - with non-digit) when copying TSV
+function sanitizeTsvCell(val) {
+  const s = String(val ?? '').replace(/[\t\r\n]+/g, ' ').trim();
+  if (/^[=+@]/.test(s) || /^-[^\d.]/.test(s)) {
+    return `'${s}`;
+  }
+  return s;
+}
+
 // Helpers
 function loadJson(key, fallback) {
   try {
@@ -100,7 +194,11 @@ function loadJson(key, fallback) {
 }
 
 function saveJson(key, value) {
-  localStorage.setItem(key, JSON.stringify(value));
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    showToast('مساحة التخزين المحلي ممتلئة');
+  }
 }
 
 function escapeHtml(str) {
@@ -108,7 +206,8 @@ function escapeHtml(str) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 let toastTimer = null;
@@ -140,38 +239,61 @@ function showAlert(type, msg) {
   statusAlert.textContent = msg;
 }
 
+// Reusable inline SVG vector icons (Lucide-style, zero structural emojis)
+const SVG_PATHS = {
+  star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+  starFilled: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" fill="currentColor"/>',
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/>',
+  checkCircle: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>',
+  edit: '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
+  chart: '<path d="M3 3v18h18"/><rect width="4" height="7" x="7" y="10" rx="1"/><rect width="4" height="12" x="15" y="5" rx="1"/>',
+  layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+  hash: '<line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
+  clipboard: '<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>',
+  table: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>',
+  cards: '<rect width="18" height="7" x="3" y="3" rx="2"/><rect width="18" height="7" x="3" y="14" rx="2"/>',
+  trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+};
+
+function iconSvg(name, extraCls = 'ui-icon-sm') {
+  return `<svg class="ui-icon ${extraCls}" viewBox="0 0 24 24" aria-hidden="true">${SVG_PATHS[name] || ''}</svg>`;
+}
+
 // Navigation
 function switchTab(target) {
-  openDirBtn.classList.toggle('active', target === 'directory');
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === target));
   document.querySelectorAll('.tab-panel').forEach((p) => {
     p.classList.toggle('active', p.id === `tab-${target}`);
   });
+  if (target === 'directory') {
+    renderDirectory();
+  }
 }
 
 document.querySelectorAll('.nav-btn').forEach((btn) => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
 
-openDirBtn.addEventListener('click', () => {
-  renderDirectory();
-  switchTab('directory');
-});
-
-// Student Directory (Auto-learned ID -> Name, separate from Favorites)
+// Student Directory (Auto-learned ID -> Name, strictly validated, separate from Favorites)
 function learnDirectoryFromRows(rows) {
-  let added = 0;
+  let changed = 0;
   for (const r of rows) {
-    const nid = normalizeId(r.id || '');
-    const name = String(r.name || '').trim();
-    if (!nid || nid === '—' || nid.length < 4 || !name || name === 'بدون اسم') continue;
-    // Only add new IDs; do not overwrite existing entries
-    if (!directory[nid]) {
-      directory[nid] = { id: r.id, name };
-      added++;
+    const valid = sanitizeDirectoryEntry(r.id, r.name);
+    if (!valid) continue;
+    const nid = normalizeId(valid.id);
+    if (!nid || FORBIDDEN_OBJ_KEYS.has(nid)) continue;
+
+    const existing = directory[nid];
+    const existingValid = existing ? sanitizeDirectoryEntry(existing.id, existing.name) : null;
+    const newHasMoreWords = existingValid && valid.name.split(/\s+/).length > existingValid.name.split(/\s+/).length;
+
+    if (!existingValid || newHasMoreWords) {
+      directory[nid] = valid;
+      changed++;
     }
   }
-  if (added > 0) {
+  if (changed > 0) {
     saveJson(STORAGE_DIRECTORY, directory);
     renderDirectory();
   }
@@ -188,21 +310,107 @@ function enrichRowsWithDirectory(rows) {
   });
 }
 
+function cleanSourceTitle(title = '') {
+  return String(title)
+    .replace(/\.(pdf|xlsx|xls|csv|png|jpg|jpeg|webp|bmp|txt)$/i, '')
+    .trim() || 'ملف';
+}
+
+function formatNumVal(n) {
+  return Number.isInteger(n) ? String(n) : Number(n.toFixed(2)).toString();
+}
+
+function isNumericVal(val) {
+  return /^\d+(?:\.\d+)?$/.test(normalizeDigits(String(val ?? '')).trim());
+}
+
 function mergeSources(sources) {
-  if (sources.length === 0) return [];
-  if (sources.length === 1) return sources[0].rows;
+  if (sources.length === 0) return { columns: [], rows: [], maxPossible: null };
+
+  if (sources.length === 1) {
+    const src = sources[0];
+    const cols = (src.columns || []).map((c) => ({
+      ...c,
+      label: columnLabelOverrides[c.key] || c.label,
+    }));
+    const compCols = cols.filter((c) => !c.isTotal);
+    const rows = (src.rows || []).map((r) => {
+      const scores = r.scores ? { ...r.scores } : {};
+      if (cols.length === 1 && !scores[cols[0].key]) {
+        scores[cols[0].key] = r.result;
+      }
+      const breakdown =
+        compCols.length >= 2
+          ? compCols.map((c) => ({
+              key: c.key,
+              title: c.label,
+              result: scores[c.key] ?? '—',
+            }))
+          : null;
+      return {
+        ...r,
+        scores,
+        breakdown,
+      };
+    });
+    return { columns: cols, rows, maxPossible: src.maxPossible || null };
+  }
+
+  // Multi-file merge: keep every component column across all files in upload order, then compute grand Total
+  const unifiedComponents = [];
+  const usedLabels = new Set();
+
+  for (let sIdx = 0; sIdx < sources.length; sIdx++) {
+    const src = sources[sIdx];
+    const srcTitle = cleanSourceTitle(src.title);
+    const srcCompCols = (src.columns || []).filter((c) => !c.isTotal);
+
+    if (srcCompCols.length <= 1) {
+      const onlyCol = srcCompCols[0];
+      const hasMeaningfulColLabel = onlyCol && onlyCol.label && !/^درجة(\s*\d+)?$|^الدرجة$/.test(onlyCol.label.trim());
+      let label = hasMeaningfulColLabel ? onlyCol.label : srcTitle;
+      if (usedLabels.has(label)) label = `${srcTitle} (${sIdx + 1})`;
+      usedLabels.add(label);
+      const key = `mcol_${unifiedComponents.length}`;
+      unifiedComponents.push({
+        key,
+        label: columnLabelOverrides[key] || label,
+        maxMark: onlyCol?.maxMark || src.maxPossible || null,
+        isTotal: false,
+        sIdx,
+        srcColKey: onlyCol?.key || null,
+      });
+    } else {
+      for (const c of srcCompCols) {
+        let label = c.label;
+        if (usedLabels.has(label)) label = `${srcTitle} - ${c.label}`;
+        usedLabels.add(label);
+        const key = `mcol_${unifiedComponents.length}`;
+        unifiedComponents.push({
+          key,
+          label: columnLabelOverrides[key] || label,
+          maxMark: c.maxMark || null,
+          isTotal: false,
+          sIdx,
+          srcColKey: c.key,
+        });
+      }
+    }
+  }
 
   const map = new Map();
   for (let sIdx = 0; sIdx < sources.length; sIdx++) {
     const src = sources[sIdx];
-    for (const r of src.rows) {
+    const srcMappings = unifiedComponents.filter((u) => u.sIdx === sIdx);
+
+    for (const r of src.rows || []) {
       const nid = normalizeId(r.id || '');
       const key = nid && nid !== '—' ? `id:${nid}` : `name:${r.name}`;
       if (!map.has(key)) {
         map.set(key, {
           id: r.id,
           name: r.name,
-          breakdown: [],
+          scores: {},
         });
       }
       const entry = map.get(key);
@@ -212,57 +420,94 @@ function mergeSources(sources) {
       if ((!entry.id || entry.id === '—') && r.id && r.id !== '—') {
         entry.id = r.id;
       }
-      entry.breakdown[sIdx] = { title: src.title, result: r.result };
+      for (const m of srcMappings) {
+        const val = m.srcColKey && r.scores && r.scores[m.srcColKey] !== undefined ? r.scores[m.srcColKey] : r.result;
+        entry.scores[m.key] = val ?? '—';
+      }
     }
   }
 
-  return [...map.values()].map((entry) => {
+  const allHaveMax = unifiedComponents.length > 0 && unifiedComponents.every((c) => typeof c.maxMark === 'number' && c.maxMark > 0);
+  const totalMaxMark = allHaveMax ? unifiedComponents.reduce((acc, c) => acc + c.maxMark, 0) : null;
+  const totalLabel =
+    columnLabelOverrides.total ||
+    (totalMaxMark ? `المجموع (${formatNumVal(totalMaxMark)})` : 'المجموع');
+
+  const finalColumns = [
+    ...unifiedComponents.map(({ key, label, maxMark }) => ({ key, label, maxMark, isTotal: false })),
+    { key: 'total', label: totalLabel, maxMark: totalMaxMark, isTotal: true, computed: true },
+  ];
+
+  const rows = [...map.values()].map((entry) => {
     let sum = 0;
     let hasNum = false;
-    const fullBreakdown = sources.map((src, idx) => {
-      const item = entry.breakdown[idx] || { title: src.title, result: '—' };
-      const clean = normalizeDigits(String(item.result ?? '')).trim();
+    const scores = {};
+    const breakdown = unifiedComponents.map((c) => {
+      const val = entry.scores[c.key] ?? '—';
+      scores[c.key] = val;
+      const clean = normalizeDigits(String(val)).trim();
       if (/^\d+(?:\.\d+)?$/.test(clean)) {
         sum += parseFloat(clean);
         hasNum = true;
       }
-      return item;
+      return { key: c.key, title: c.label, result: val };
     });
-    const totalStr = hasNum ? (Number.isInteger(sum) ? String(sum) : Number(sum.toFixed(2)).toString()) : '—';
+
+    const totalStr = hasNum ? formatNumVal(sum) : '—';
+    scores.total = totalStr;
+
     return {
       id: entry.id,
       name: entry.name,
+      scores,
       result: totalStr,
-      breakdown: fullBreakdown,
+      breakdown,
     };
   });
+
+  return { columns: finalColumns, rows, maxPossible: totalMaxMark };
 }
 
 function refreshMergedResults() {
   const merged = mergeSources(loadedSources);
-  extractedRows = enrichRowsWithDirectory(merged);
+  extractedColumns = merged.columns || [];
+  extractedRows = enrichRowsWithDirectory(merged.rows || []);
+  detectedMaxGrade = merged.maxPossible || null;
   customMaxGrade = null;
+
+  const compCount = extractedColumns.filter((c) => !c.isTotal).length;
+  const colsHint = compCount >= 2 ? ` • ${compCount} بنود درجات` : '';
   currentFileMeta =
     loadedSources.length === 1
-      ? `${loadedSources[0].title} • ${extractedRows.length} سجل`
-      : `${loadedSources.length} ملفات مدمجة • ${extractedRows.length} سجل`;
+      ? `${loadedSources[0].title} • ${extractedRows.length} سجل${colsHint}`
+      : `${loadedSources.length} ملفات مدمجة • ${extractedRows.length} سجل${colsHint}`;
   currentFilter = watchlist.length > 0 ? 'matched' : 'all';
 }
 
-function applyExtractedRows(rows, meta) {
-  learnDirectoryFromRows(rows);
+function applyExtractedRows(parsedOutput, meta) {
   const title = (meta || 'ملف').split(' • ')[0];
+  const normalized = normalizeParsedOutput(parsedOutput, cleanSourceTitle(title));
+  learnDirectoryFromRows(normalized.rows);
+
   if (!appendMode) {
     loadedSources = [];
+    columnLabelOverrides = {};
+    viewMode = 'auto';
   }
   appendMode = false;
-  loadedSources.push({ title, rows });
+  loadedSources.push({
+    title,
+    columns: normalized.columns,
+    rows: normalized.rows,
+    maxPossible: normalized.maxPossible || null,
+  });
   refreshMergedResults();
 }
 
 function renderDirectory() {
   const entries = Object.values(directory).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
   dirCountBadge.textContent = String(entries.length);
+  dirCountBadge.classList.toggle('hidden', entries.length === 0);
   dirTotalCount.textContent = String(entries.length);
 
   if (entries.length === 0) {
@@ -290,13 +535,30 @@ function renderDirectory() {
           <div class="saved-item-main">${escapeHtml(item.name)}</div>
           <div class="saved-item-sub">ID: ${escapeHtml(item.id)}</div>
         </div>
-        <button type="button" class="btn btn-sm ${inFav ? 'btn-primary' : 'btn-outline'}" data-dir-fav="${escapeHtml(item.id)}">
-          ${inFav ? '⭐ مفضل' : '☆ أضف'}
-        </button>
+        <div class="mini-actions">
+          <button type="button" class="btn btn-sm ${inFav ? 'btn-primary' : 'btn-outline'}" data-dir-fav="${escapeHtml(item.id)}">
+            ${inFav ? `${iconSvg('starFilled')}<span>مفضل</span>` : `${iconSvg('star')}<span>أضف</span>`}
+          </button>
+          <button type="button" class="btn-danger-icon" data-dir-del="${escapeHtml(nid)}" aria-label="حذف ${escapeHtml(item.name)}" title="حذف من الدليل">
+            ${iconSvg('trash')}
+          </button>
+        </div>
       </div>
     `;
     })
     .join('') + (filtered.length > 200 ? `<div class="empty-state">يظهر أول 200 من ${filtered.length} — استخدم البحث للوصول السريع.</div>` : '');
+
+  directoryList.querySelectorAll('[data-dir-del]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nid = btn.dataset.dirDel;
+      if (nid && Object.prototype.hasOwnProperty.call(directory, nid)) {
+        delete directory[nid];
+        saveJson(STORAGE_DIRECTORY, directory);
+        renderDirectory();
+        showToast('تم الحذف من الدليل');
+      }
+    });
+  });
 
   directoryList.querySelectorAll('[data-dir-fav]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -346,7 +608,8 @@ clearDirBtn.addEventListener('click', () => {
 
 // Watchlist Rendering & Actions
 function renderWatchlist() {
-  savedCountBadge.textContent = `${watchlist.length} محفوظ`;
+  savedCountBadge.textContent = String(watchlist.length);
+  savedCountBadge.classList.toggle('hidden', watchlist.length === 0);
   savedListCount.textContent = String(watchlist.length);
 
   if (watchlist.length === 0) {
@@ -386,9 +649,9 @@ function renderWatchlist() {
 
 addSavedForm.addEventListener('submit', (e) => {
   e.preventDefault();
-  const id = normalizeDigits(newIdInput.value).trim();
-  const name = newNameInput.value.trim();
-  const label = newLabelInput.value.trim();
+  const id = normalizeDigits(clampStr(newIdInput.value, 40));
+  const name = clampStr(newNameInput.value, 120);
+  const label = clampStr(newLabelInput.value, 60);
 
   if (!id && !name) {
     showToast('اكتب ID أو اسم على الأقل');
@@ -401,39 +664,42 @@ addSavedForm.addEventListener('submit', (e) => {
     name,
     label,
   });
+  watchlist = watchlist.slice(0, 2000);
   saveJson(STORAGE_WATCHLIST, watchlist);
   newIdInput.value = '';
   newNameInput.value = '';
   newLabelInput.value = '';
   renderWatchlist();
   renderResults();
-  showToast('تمت الإضافة للقائمة المحفوظة ✅');
+  showToast('تمت الإضافة للقائمة المحفوظة');
 });
 
 bulkAddBtn.addEventListener('click', () => {
   const lines = bulkInput.value
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .slice(0, 500);
   if (lines.length === 0) return;
 
   let added = 0;
   for (const line of lines) {
-    const clean = normalizeDigits(line);
-    const isNumeric = /^\d{4,}$/.test(clean.replace(/\s+/g, ''));
+    const clean = normalizeDigits(clampStr(line, 120));
+    const isNumeric = /^\d{4,40}$/.test(clean.replace(/\s+/g, ''));
     watchlist.unshift({
       uid: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random() + added),
       id: isNumeric ? clean.replace(/\s+/g, '') : '',
-      name: isNumeric ? '' : line,
+      name: isNumeric ? '' : clampStr(line, 120),
       label: '',
     });
     added++;
   }
+  watchlist = watchlist.slice(0, 2000);
   bulkInput.value = '';
   saveJson(STORAGE_WATCHLIST, watchlist);
   renderWatchlist();
   renderResults();
-  showToast(`تمت إضافة ${added} عنصر ✅`);
+  showToast(`تمت إضافة ${added} عنصر`);
 });
 
 exportWatchlistBtn.addEventListener('click', () => {
@@ -451,15 +717,17 @@ importWatchlistInput.addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
   try {
+    if (file.size > MAX_JSON_IMPORT_BYTES) {
+      throw new Error('حجم الملف كبير جداً (الحد الأقصى 2 ميجابايت).');
+    }
     const data = JSON.parse(await file.text());
-    if (!Array.isArray(data)) throw new Error('صيغة غير صالحة');
-    watchlist = data;
+    watchlist = validateWatchlistData(data);
     saveJson(STORAGE_WATCHLIST, watchlist);
     renderWatchlist();
     renderResults();
-    showToast('تم استيراد القائمة بنجاح ✅');
-  } catch (err) {
-    showToast('فشل استيراد الملف');
+    showToast('تم استيراد القائمة بنجاح');
+  } catch {
+    showToast('فشل استيراد الملف أو صيغته غير صالحة');
   }
   e.target.value = '';
 });
@@ -476,8 +744,149 @@ function getMatchedAndFiltered() {
   return { withMatches, matchedOnly, visible };
 }
 
+function getEffectiveViewMode() {
+  if (viewMode === 'table' || viewMode === 'cards') return viewMode;
+  return extractedColumns.length >= 2 ? 'table' : 'cards';
+}
+
+function getDisplayName(row) {
+  const saved = row.matchedBy?.name || row.matchedBy?.label || '';
+  if ((!row.name || row.name === 'بدون اسم') && saved) return saved;
+  return row.name || 'بدون اسم';
+}
+
+function renderTableView(visible) {
+  const isEn = checkLang === 'en';
+  const cols =
+    extractedColumns.length > 0
+      ? extractedColumns
+      : [{ key: 'col_0', label: isEn ? 'Grade' : 'الدرجة', maxMark: null, isTotal: false }];
+  const hasComputedTotal = cols.some((c) => c.isTotal && c.computed);
+
+  const idHead = isEn ? 'Student ID' : 'الرقم الجامعي';
+  const nameHead = isEn ? 'Name' : 'الإسم';
+  const avgLabel = isEn ? 'Average' : 'المتوسط';
+
+  const headerCells = [
+    `<th>${idHead}</th>`,
+    `<th>${nameHead}</th>`,
+    ...cols.map((c) => {
+      const cls = c.isTotal ? 'col-grade-head col-total-head' : 'col-grade-head';
+      const titleHint = isEn ? 'Click to rename column' : 'اضغط لتعديل اسم العمود';
+      return `<th class="${cls}" data-rename-col="${escapeHtml(c.key)}" title="${titleHint}"><span class="th-editable-inner"><span>${escapeHtml(c.label)}</span>${iconSvg('edit', 'th-edit-icon')}</span></th>`;
+    }),
+  ].join('');
+
+  const bodyRows = visible
+    .map((row) => {
+      const isSaved = Boolean(row.matchedBy);
+      const displayName = getDisplayName(row);
+      const badgeText =
+        row.matchedBy?.label || (row.matchedBy?.id && row.matchedBy?.name ? row.matchedBy.name : '');
+      const savedTag = isSaved
+        ? `<span class="table-saved-tag">${iconSvg('starFilled')}${badgeText ? `<span>${escapeHtml(badgeText)}</span>` : ''}</span>`
+        : '';
+
+      const scoreCells = cols
+        .map((c) => {
+          const val = c.isTotal
+            ? row.result ?? '—'
+            : (row.scores && row.scores[c.key] !== undefined ? row.scores[c.key] : row.result ?? '—');
+          if (c.isTotal) {
+            return `<td class="col-total">${escapeHtml(val)}</td>`;
+          }
+          const extraCls = val === 'غ' ? ' is-absent' : val === '—' ? ' is-empty' : '';
+          return `<td class="col-score${extraCls}">${escapeHtml(val)}</td>`;
+        })
+        .join('');
+
+      return `
+        <tr class="${isSaved ? 'is-saved' : ''}">
+          <td class="col-id">${escapeHtml(row.id)}</td>
+          <td class="col-name">
+            <div class="table-name-cell">
+              <span>${escapeHtml(displayName)}</span>
+              ${savedTag}
+            </div>
+          </td>
+          ${scoreCells}
+        </tr>
+      `;
+    })
+    .join('');
+
+  // Optional footer row with per-column averages when >= 2 rows are displayed
+  let footerHtml = '';
+  if (visible.length >= 2) {
+    const avgCells = cols
+      .map((c) => {
+        const vals = visible
+          .map((r) =>
+            c.isTotal
+              ? r.result
+              : r.scores && r.scores[c.key] !== undefined
+                ? r.scores[c.key]
+                : r.result
+          )
+          .filter((v) => isNumericVal(v))
+          .map((v) => parseFloat(normalizeDigits(String(v)).trim()));
+        const avgStr = vals.length > 0 ? formatNumVal(vals.reduce((a, b) => a + b, 0) / vals.length) : '—';
+        return `<td class="${c.isTotal ? 'col-total' : 'col-score'}">${avgStr}</td>`;
+      })
+      .join('');
+
+    footerHtml = `
+      <tfoot>
+        <tr>
+          <td colspan="2">${avgLabel} (${visible.length})</td>
+          ${avgCells}
+        </tr>
+      </tfoot>
+    `;
+  }
+
+  const autoBadge = hasComputedTotal
+    ? `<span class="table-auto-badge">${iconSvg('checkCircle')}<span>${isEn ? 'Total auto-calculated' : 'تم جمع الدرجات وحساب المجموع تلقائياً'}</span></span>`
+    : '';
+  const renameHint = `<span class="table-hint-inline">${iconSvg('edit')}<span>${isEn ? 'Tap any column header to rename' : 'اضغط على عنوان أي عمود لتعديل اسمه'}</span></span>`;
+
+  resultsList.innerHTML = `
+    <div class="table-info-bar">
+      ${autoBadge}
+      ${renameHint}
+    </div>
+    <div class="grades-table-wrap">
+      <table class="grades-table">
+        <thead>
+          <tr>${headerCells}</tr>
+        </thead>
+        <tbody>${bodyRows}</tbody>
+        ${footerHtml}
+      </table>
+    </div>
+  `;
+
+  resultsList.querySelectorAll('[data-rename-col]').forEach((th) => {
+    th.addEventListener('click', () => {
+      const key = th.dataset.renameCol;
+      const col = extractedColumns.find((c) => c.key === key);
+      const currentName = col ? col.label : th.textContent.trim();
+      const promptMsg = isEn ? 'Enter new column name:' : 'اكتب الاسم الجديد للعمود:';
+      const next = prompt(promptMsg, currentName);
+      const safeNext = clampStr(next, 60);
+      if (safeNext && !FORBIDDEN_OBJ_KEYS.has(key)) {
+        columnLabelOverrides[key] = safeNext;
+        refreshMergedResults();
+        renderResults();
+      }
+    });
+  });
+}
+
 function renderResults() {
-  if (extractedRows.length === 0) {
+  const hasRows = extractedRows.length > 0;
+  dropZone.classList.toggle('has-results', hasRows);
+  if (!hasRows) {
     resultsSection.classList.add('hidden');
     return;
   }
@@ -492,14 +901,22 @@ function renderResults() {
   filterAllBtn.classList.toggle('active', currentFilter === 'all');
   filterStatsBtn.classList.toggle('active', currentFilter === 'stats');
 
+  const effectiveView = getEffectiveViewMode();
+  if (viewToggleGroup) {
+    viewToggleGroup.classList.toggle('hidden', currentFilter === 'stats');
+  }
+  viewTableBtn?.classList.toggle('active', effectiveView === 'table');
+  viewCardsBtn?.classList.toggle('active', effectiveView === 'cards');
+
   if (loadedSources.length > 1) {
     sourcesBar.classList.remove('hidden');
     sourcesBar.innerHTML = loadedSources
       .map(
         (s, idx) => `
         <span class="source-chip">
-          <span>📄 ${escapeHtml(s.title)} (${s.rows.length})</span>
-          <button type="button" data-remove-src="${idx}" title="إزالة">✕</button>
+          ${iconSvg('file')}
+          <span>${escapeHtml(s.title)} (${s.rows.length})</span>
+          <button type="button" data-remove-src="${idx}" aria-label="إزالة ${escapeHtml(s.title)}" title="إزالة">✕</button>
         </span>`
       )
       .join('');
@@ -509,6 +926,8 @@ function renderResults() {
         loadedSources.splice(idx, 1);
         if (loadedSources.length === 0) {
           extractedRows = [];
+          extractedColumns = [];
+          detectedMaxGrade = null;
         } else {
           refreshMergedResults();
         }
@@ -534,10 +953,9 @@ function renderResults() {
     return;
   }
 
-  function getDisplayName(row) {
-    const saved = row.matchedBy?.name || row.matchedBy?.label || '';
-    if ((!row.name || row.name === 'بدون اسم') && saved) return saved;
-    return row.name || 'بدون اسم';
+  if (effectiveView === 'table') {
+    renderTableView(visible);
+    return;
   }
 
   const allStats = computeStats(withMatches);
@@ -549,9 +967,9 @@ function renderResults() {
       const displayName = getDisplayName(row);
       const badgeText = row.matchedBy?.label || (row.matchedBy?.id && row.matchedBy?.name ? row.matchedBy.name : '');
       const labelHtml = badgeText
-        ? `<span class="result-label">⭐ ${escapeHtml(badgeText)}</span>`
+        ? `<span class="result-label">${iconSvg('starFilled')}<span>${escapeHtml(badgeText)}</span></span>`
         : isSaved
-          ? `<span class="result-label">⭐ محفوظ</span>`
+          ? `<span class="result-label">${iconSvg('starFilled')}<span>محفوظ</span></span>`
           : '';
       const evalInfo = getGradeEval(row.result, maxPossible);
       const evalHtml = evalInfo
@@ -562,7 +980,8 @@ function renderResults() {
             .map((b) => `<span class="mini-score-pill">${escapeHtml(b.title)}: <strong>${escapeHtml(b.result)}</strong></span>`)
             .join('')}</div>`
         : '';
-      const scoreTitle = row.breakdown ? 'المجموع' : 'النتيجة';
+      const totalCol = extractedColumns.find((c) => c.isTotal);
+      const scoreTitle = row.breakdown ? (totalCol?.label || 'المجموع') : (extractedColumns[0]?.label || 'النتيجة');
       return `
         <div class="result-card ${isSaved ? 'is-saved' : ''}">
           <div class="result-info">
@@ -572,7 +991,7 @@ function renderResults() {
             ${breakdownHtml}
           </div>
           <div class="result-score-box">
-            <span class="result-score-label">${scoreTitle}</span>
+            <span class="result-score-label">${escapeHtml(scoreTitle)}</span>
             <span class="result-score-val">${escapeHtml(row.result)}</span>
             ${evalHtml}
           </div>
@@ -581,6 +1000,16 @@ function renderResults() {
     })
     .join('');
 }
+
+viewTableBtn?.addEventListener('click', () => {
+  viewMode = 'table';
+  renderResults();
+});
+
+viewCardsBtn?.addEventListener('click', () => {
+  viewMode = 'cards';
+  renderResults();
+});
 
 filterMatchedBtn.addEventListener('click', () => {
   currentFilter = 'matched';
@@ -630,7 +1059,8 @@ function computeStats(rows) {
 
   const maxFound = Math.max(...nums);
   const minFound = Math.min(...nums);
-  const maxPossible = customMaxGrade && customMaxGrade > 0 ? customMaxGrade : detectMaxGrade(maxFound);
+  const autoMax = detectedMaxGrade && detectedMaxGrade >= maxFound ? detectedMaxGrade : detectMaxGrade(maxFound);
+  const maxPossible = customMaxGrade && customMaxGrade > 0 ? customMaxGrade : autoMax;
   const total = nums.length;
   const sum = nums.reduce((a, b) => a + b, 0);
   const avg = sum / total;
@@ -700,7 +1130,7 @@ function renderStats(rows) {
             <span><strong>${t.count}</strong> (${pct}%)</span>
           </div>
           <div class="dist-bar-bg">
-            <div class="dist-bar-fill ${t.cls}" style="width:${pct}%"></div>
+            <div class="dist-bar-fill ${t.cls}" data-bar-w="${pct}"></div>
           </div>
         </div>
       `;
@@ -738,7 +1168,7 @@ function renderStats(rows) {
         <div class="grade-freq-item">
           <div class="grade-pill">${f.grade}</div>
           <div class="dist-bar-bg">
-            <div class="dist-bar-fill tier-vgood" style="width:${barW}%"></div>
+            <div class="dist-bar-fill tier-vgood" data-bar-w="${barW}"></div>
           </div>
           <div class="grade-count">${f.count} (${f.pct.toFixed(1)}%)</div>
           <button type="button" class="btn btn-sm btn-outline" data-grade-toggle="gbox-${idx}">عرض</button>
@@ -749,6 +1179,39 @@ function renderStats(rows) {
       `;
     })
     .join('');
+
+  const compCols = extractedColumns.filter((c) => !c.isTotal);
+  const colBreakdownCardHtml =
+    compCols.length >= 2
+      ? (() => {
+          const boxes = compCols
+            .map((c) => {
+              const cVals = rows
+                .map((r) => (r.scores ? r.scores[c.key] : null))
+                .filter((v) => isNumericVal(v))
+                .map((v) => parseFloat(normalizeDigits(String(v)).trim()));
+              if (cVals.length === 0) return '';
+              const cAvg = cVals.reduce((a, b) => a + b, 0) / cVals.length;
+              const cMax = Math.max(...cVals);
+              const cMin = Math.min(...cVals);
+              const sub = c.maxMark
+                ? `من ${fmt(c.maxMark)} • أعلى ${fmt(cMax)}`
+                : `أعلى ${fmt(cMax)} / أقل ${fmt(cMin)}`;
+              return `
+                <div class="col-stat-box">
+                  <div class="col-stat-name">${escapeHtml(c.label)}</div>
+                  <div class="col-stat-val">${cAvg.toFixed(2)}</div>
+                  <div class="col-stat-sub">${sub}</div>
+                </div>
+              `;
+            })
+            .filter(Boolean)
+            .join('');
+          return boxes
+            ? `<div class="stats-card"><h3>${iconSvg('layers')}<span>متوسط كل بند</span></h3><div class="col-stats-grid">${boxes}</div></div>`
+            : '';
+        })()
+      : '';
 
   resultsList.innerHTML = `
     <div class="stats-wrap">
@@ -772,17 +1235,24 @@ function renderStats(rows) {
         </div>
       </div>
 
+      ${colBreakdownCardHtml}
+
       <div class="stats-card">
-        <h3>📊 نسب التقديرات</h3>
+        <h3>${iconSvg('chart')}<span>نسب التقديرات</span></h3>
         ${tiersHtml}
       </div>
 
       <div class="stats-card">
-        <h3>🔢 عدد كل درجة (من الأعلى للأقل)</h3>
+        <h3>${iconSvg('hash')}<span>عدد كل درجة (من الأعلى للأقل)</span></h3>
         <div class="grade-freq-list">${freqHtml}</div>
       </div>
     </div>
   `;
+
+  resultsList.querySelectorAll('[data-bar-w]').forEach((bar) => {
+    const w = Math.min(100, Math.max(0, parseFloat(bar.dataset.barW) || 0));
+    bar.style.width = `${w}%`;
+  });
 
   const maxInput = $('maxGradeInput');
   maxInput?.addEventListener('change', () => {
@@ -816,7 +1286,7 @@ copyResultsBtn.addEventListener('click', async () => {
       return;
     }
     const lines = [
-      `📊 إحصائيات المادة (${stats.total} طالب | من ${stats.maxPossible})`,
+      `إحصائيات المادة (${stats.total} طالب | من ${stats.maxPossible})`,
       `متوسط التفوق: ${stats.avgPct.toFixed(1)}% (${stats.avg.toFixed(2)} / ${stats.maxPossible})`,
       `امتياز: ${stats.tiers.excellent} (${((stats.tiers.excellent / stats.total) * 100).toFixed(1)}%)`,
       `جيد جداً: ${stats.tiers.vgood} (${((stats.tiers.vgood / stats.total) * 100).toFixed(1)}%)`,
@@ -827,7 +1297,7 @@ copyResultsBtn.addEventListener('click', async () => {
       ...stats.freqList.map((f) => `الدرجة ${f.grade}: ${f.count} طالب`),
     ];
     await navigator.clipboard.writeText(lines.join('\n'));
-    showToast('تم نسخ الإحصائيات للحافظة 📋');
+    showToast('تم نسخ الإحصائيات للحافظة');
     return;
   }
 
@@ -836,19 +1306,36 @@ copyResultsBtn.addEventListener('click', async () => {
     showToast('لا توجد نتائج لنسخها');
     return;
   }
-  const stats = computeStats(extractedRows);
-  const maxPossible = stats ? stats.maxPossible : null;
-  const text = visible
-    .map((r) => {
-      const saved = r.matchedBy?.name || r.matchedBy?.label || '';
-      const name = (!r.name || r.name === 'بدون اسم') && saved ? saved : r.name;
-      const ev = getGradeEval(r.result, maxPossible);
-      const evText = ev ? ` (${ev.pct.toFixed(1)}% - ${ev.tier})` : '';
-      return `${name} | ${r.id} | النتيجة: ${r.result}${evText}`;
-    })
-    .join('\n');
+
+  let text = '';
+  if (extractedColumns.length >= 2 || getEffectiveViewMode() === 'table') {
+    const cols =
+      extractedColumns.length > 0
+        ? extractedColumns
+        : [{ key: 'col_0', label: 'الدرجة', isTotal: false }];
+    const header = ['الرقم الجامعي', 'الإسم', ...cols.map((c) => sanitizeTsvCell(c.label))].join('\t');
+    const lines = visible.map((r) => {
+      const name = getDisplayName(r);
+      const vals = cols.map((c) =>
+        c.isTotal ? (r.result ?? '—') : (r.scores && r.scores[c.key] !== undefined ? r.scores[c.key] : r.result ?? '—')
+      );
+      return [r.id, name, ...vals].map(sanitizeTsvCell).join('\t');
+    });
+    text = [header, ...lines].join('\n');
+  } else {
+    const stats = computeStats(extractedRows);
+    const maxPossible = stats ? stats.maxPossible : null;
+    text = visible
+      .map((r) => {
+        const name = getDisplayName(r);
+        const ev = getGradeEval(r.result, maxPossible);
+        const evText = ev ? ` (${ev.pct.toFixed(1)}% - ${ev.tier})` : '';
+        return `${name} | ${r.id} | النتيجة: ${r.result}${evText}`;
+      })
+      .join('\n');
+  }
   await navigator.clipboard.writeText(text);
-  showToast('تم نسخ النتائج للحافظة 📋');
+  showToast('تم نسخ النتائج للحافظة');
 });
 
 // Image OCR Dispatcher
@@ -882,13 +1369,16 @@ async function parseSingleFile(file, onProgress) {
     onProgress?.(`قراءة Excel/CSV: ${file.name}...`, 45);
     return await parseExcelOrCsv(file);
   }
+  if (typeof file.size === 'number' && file.size > MAX_TEXT_FILE_BYTES) {
+    throw new Error('حجم الملف النصي يتجاوز الحد المسموح (2 ميجابايت).');
+  }
   onProgress?.(`قراءة نص: ${file.name}...`, 50);
   return parseRawText(await file.text());
 }
 
 // Multi-file & ZIP Processing
 async function handleFiles(fileList) {
-  const inputFiles = Array.from(fileList || []);
+  const inputFiles = Array.from(fileList || []).slice(0, MAX_BATCH_FILES);
   if (inputFiles.length === 0) return;
 
   showAlert('', '');
@@ -897,9 +1387,13 @@ async function handleFiles(fileList) {
   try {
     const queue = [];
     for (const f of inputFiles) {
+      if (queue.length >= MAX_BATCH_FILES) break;
       if (/\.zip$/i.test(f.name) || f.type === 'application/zip' || f.type === 'application/x-zip-compressed') {
         const inner = await extractFilesFromZip(f, (txt, pct) => setProgress(true, txt, pct));
-        queue.push(...inner);
+        for (const item of inner) {
+          if (queue.length >= MAX_BATCH_FILES) break;
+          queue.push(item);
+        }
       } else {
         queue.push(f);
       }
@@ -914,13 +1408,14 @@ async function handleFiles(fileList) {
     for (let i = 0; i < queue.length; i++) {
       const f = queue[i];
       const prefix = queue.length > 1 ? `[${i + 1}/${queue.length}] ${f.name}: ` : '';
-      const rows = await parseSingleFile(f, (txt, pct) => {
+      const parsed = await parseSingleFile(f, (txt, pct) => {
         const overall = Math.round(((i + (pct || 0) / 100) / queue.length) * 100);
         setProgress(true, `${prefix}${txt}`, overall);
       });
+      const norm = normalizeParsedOutput(parsed, cleanSourceTitle(f.name));
       if (i > 0) appendMode = true;
-      applyExtractedRows(rows, `${f.name} • ${rows.length} سجل`);
-      totalCount += rows.length;
+      applyExtractedRows(norm, `${f.name} • ${norm.rows.length} سجل`);
+      totalCount += norm.rows.length;
     }
 
     if (totalCount === 0) {
@@ -940,6 +1435,7 @@ async function handleFiles(fileList) {
     console.error(err);
     showAlert('error', err.message || 'حدث خطأ أثناء معالجة الملفات.');
   } finally {
+    appendMode = false;
     setProgress(false);
   }
 }
@@ -948,8 +1444,7 @@ function handleFile(file) {
   if (file) handleFiles([file]);
 }
 
-// Upload Events
-pickFileBtn.addEventListener('click', () => fileInput.click());
+// Upload Events (label[for="fileInput"] triggers fileInput natively on mobile & desktop)
 fileInput.addEventListener('change', (e) => {
   if (e.target.files?.length) handleFiles(e.target.files);
   e.target.value = '';
@@ -973,8 +1468,8 @@ parseMessageBtn.addEventListener('click', () => {
     return;
   }
   showAlert('', '');
-  const msgRows = parseRawText(text);
-  applyExtractedRows(msgRows, `رسالة نصية • ${msgRows.length} سجل`);
+  const msgRes = normalizeParsedOutput(parseRawText(text), 'الدرجة');
+  applyExtractedRows(msgRes, `رسالة نصية • ${msgRes.rows.length} سجل`);
   if (extractedRows.length === 0) {
     showAlert('warning', 'لم يتم التعرف على أرقام أو درجات في الرسالة.');
   }
@@ -1011,8 +1506,8 @@ pasteBtn.addEventListener('click', async () => {
     }
     const text = await navigator.clipboard.readText();
     if (text?.trim()) {
-      const clipRows = parseRawText(text);
-      applyExtractedRows(clipRows, `نص ملصوق • ${clipRows.length} سجل`);
+      const clipRes = normalizeParsedOutput(parseRawText(text), 'الدرجة');
+      applyExtractedRows(clipRes, `نص ملصوق • ${clipRes.rows.length} سجل`);
       renderResults();
       return;
     }
@@ -1022,19 +1517,25 @@ pasteBtn.addEventListener('click', async () => {
   }
 });
 
-// Google Sheets Link Import
+// Google Drive & Google Sheets Link Import
 async function handleSheetUrl() {
   const url = sheetUrlInput.value.trim();
   if (!url) {
-    showToast('الصق رابط Google Sheets أولاً');
+    showToast('الصق رابط Google Drive أو Google Sheets أولاً');
     return;
   }
   showAlert('', '');
-  setProgress(true, 'جاري الاتصال بـ Google Sheets...', 15);
+  setProgress(true, 'جاري جلب الملف من الرابط...', 15);
   try {
-    const rows = await parseGoogleSheetUrl(url, (txt, pct) => setProgress(true, txt, pct));
-    applyExtractedRows(rows, `Google Sheets • ${rows.length} سجل`);
-    if (rows.length === 0) {
+    const parsed = await parseGoogleSheetUrl(url, (txt, pct) => setProgress(true, txt, pct));
+    if (parsed && parsed.kind === 'file' && parsed.file) {
+      setProgress(false);
+      await handleFiles([parsed.file]);
+      return;
+    }
+    const norm = normalizeParsedOutput(parsed, 'Google Sheets');
+    applyExtractedRows(norm, `Google Sheets • ${norm.rows.length} سجل`);
+    if (norm.rows.length === 0) {
       showAlert('warning', 'لم يتم العثور على بيانات في الشيت.');
     }
     renderResults();
@@ -1042,6 +1543,7 @@ async function handleSheetUrl() {
     console.error(err);
     showAlert('error', err.message || 'تعذر جلب البيانات من الرابط.');
   } finally {
+    appendMode = false;
     setProgress(false);
   }
 }
@@ -1086,12 +1588,14 @@ function initSettings() {
   const restoreAllInput = $('restoreAllInput');
 
   backupAllBtn?.addEventListener('click', () => {
+    // Never include API key secrets in exported backup files
+    const { geminiKey: _excludedSecret, ...safeSettings } = settings;
     const payload = {
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       watchlist,
       directory,
-      settings,
+      settings: safeSettings,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1100,7 +1604,7 @@ function initSettings() {
     a.download = 'results-extractor-backup.json';
     a.click();
     URL.revokeObjectURL(url);
-    showToast('تم حفظ النسخة الاحتياطية 💾');
+    showToast('تم حفظ النسخة الاحتياطية (بدون مفتاح API لحمايته)');
   });
 
   restoreAllBtn?.addEventListener('click', () => restoreAllInput?.click());
@@ -1108,17 +1612,23 @@ function initSettings() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
+      if (file.size > MAX_JSON_IMPORT_BYTES) {
+        throw new Error('حجم الملف كبير جداً.');
+      }
       const data = JSON.parse(await file.text());
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        throw new Error('صيغة غير صالحة.');
+      }
       if (Array.isArray(data.watchlist)) {
-        watchlist = data.watchlist;
+        watchlist = validateWatchlistData(data.watchlist);
         saveJson(STORAGE_WATCHLIST, watchlist);
       }
       if (data.directory && typeof data.directory === 'object') {
-        directory = data.directory;
+        directory = validateDirectoryData(data.directory);
         saveJson(STORAGE_DIRECTORY, directory);
       }
       if (data.settings && typeof data.settings === 'object') {
-        settings = { ...settings, ...data.settings };
+        settings = validateSettingsData(data.settings, settings);
         saveJson(STORAGE_SETTINGS, settings);
         geminiKeyInput.value = settings.geminiKey || '';
         ocrModeSelect.value = settings.ocrMode || 'auto';
@@ -1128,7 +1638,7 @@ function initSettings() {
       renderWatchlist();
       renderDirectory();
       renderResults();
-      showToast('تمت استعادة جميع البيانات بنجاح ✅');
+      showToast('تمت استعادة البيانات بنجاح');
     } catch {
       showToast('ملف النسخة الاحتياطية غير صالح');
     }
@@ -1144,6 +1654,10 @@ function initSettings() {
     watchlist = [];
     directory = {};
     extractedRows = [];
+    extractedColumns = [];
+    loadedSources = [];
+    columnLabelOverrides = {};
+    detectedMaxGrade = null;
     customMaxGrade = null;
     settings = { geminiKey: '', ocrMode: 'auto', normalizeArabic: true, partialMatch: true };
     geminiKeyInput.value = '';
@@ -1153,15 +1667,31 @@ function initSettings() {
     renderWatchlist();
     renderDirectory();
     renderResults();
-    showToast('تم حذف جميع البيانات بنجاح 🗑️');
+    showToast('تم حذف جميع البيانات بنجاح');
   });
 }
+
+// Theme Toggle (Dark / Light)
+const THEME_KEY = 'gradescan_theme_v1';
+let currentTheme = localStorage.getItem(THEME_KEY) || 'dark';
+function applyTheme(theme) {
+  currentTheme = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', currentTheme);
+  const meta = $('themeColorMeta');
+  if (meta) meta.setAttribute('content', currentTheme === 'light' ? '#FFFFFF' : '#070B14');
+  localStorage.setItem(THEME_KEY, currentTheme);
+}
+$('themeToggleBtn')?.addEventListener('click', () => {
+  applyTheme(currentTheme === 'dark' ? 'light' : 'dark');
+});
+applyTheme(currentTheme);
 
 // PWA Install & Service Worker
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   deferredInstallPrompt = e;
   installPwaBtn.classList.remove('hidden');
+  $('installPwaCard')?.classList.remove('hidden');
 });
 
 installPwaBtn.addEventListener('click', async () => {
@@ -1170,13 +1700,58 @@ installPwaBtn.addEventListener('click', async () => {
   await deferredInstallPrompt.userChoice;
   deferredInstallPrompt = null;
   installPwaBtn.classList.add('hidden');
+  $('installPwaCard')?.classList.add('hidden');
 });
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
+// Language Toggle (AR / EN)
+const CHECK_LANG_KEY = 'check_app_lang';
+let checkLang = localStorage.getItem(CHECK_LANG_KEY) || 'ar';
+function applyCheckLang() {
+  const isEn = checkLang === 'en';
+  document.documentElement.lang = isEn ? 'en' : 'ar';
+  document.documentElement.dir = isEn ? 'ltr' : 'rtl';
+  const btn = $('langToggleBtn');
+  if (btn) btn.textContent = isEn ? 'عربي' : 'EN';
+  const h1 = document.querySelector('.header-brand h1');
+  const sub = document.querySelector('.header-brand .subtitle');
+  if (h1) h1.textContent = isEn ? 'GradeScan' : 'مستخرج النتائج';
+  if (sub) sub.textContent = isEn ? 'Scan PDF, image, or Excel grade sheets instantly' : 'ارفع صورة أو PDF أو Excel واطّلع على نتائجك فوراً';
+  const upH2 = document.querySelector('#dropZone h2');
+  if (upH2) upH2.textContent = isEn ? 'Upload Grade Sheets or Images' : 'ارفع صورة أو ملفات النتائج';
+  const pick = $('pickFileBtn');
+  if (pick) pick.innerHTML = `${iconSvg('upload', '')}<span>${isEn ? 'Choose Files or Images' : 'اختر ملفات أو صور'}</span>`;
+  const paste = $('pasteBtn');
+  if (paste) paste.innerHTML = `${iconSvg('clipboard', '')}<span>${isEn ? 'Paste from Clipboard' : 'لصق من الحافظة'}</span>`;
+  if (sheetUrlInput) sheetUrlInput.placeholder = isEn ? 'Or paste a Google Drive or Google Sheets link...' : 'أو الصق رابط Google Drive أو Google Sheets هنا...';
+  if (viewTableBtn) viewTableBtn.innerHTML = `${iconSvg('table')}<span>${isEn ? 'Table' : 'جدول'}</span>`;
+  if (viewCardsBtn) viewCardsBtn.innerHTML = `${iconSvg('cards')}<span>${isEn ? 'Cards' : 'بطاقات'}</span>`;
+
+  const navLabels = {
+    scan: isEn ? 'Scan' : 'استخراج',
+    saved: isEn ? 'Saved' : 'المحفوظين',
+    directory: isEn ? 'Directory' : 'الدليل',
+    settings: isEn ? 'Settings' : 'الإعدادات',
+  };
+  document.querySelectorAll('.nav-btn').forEach((nb) => {
+    const lbl = nb.querySelector('.nav-label');
+    if (lbl && navLabels[nb.dataset.tab]) lbl.textContent = navLabels[nb.dataset.tab];
+  });
+
+  if (extractedRows.length > 0) renderResults();
+}
+$('langToggleBtn')?.addEventListener('click', () => {
+  checkLang = checkLang === 'ar' ? 'en' : 'ar';
+  localStorage.setItem(CHECK_LANG_KEY, checkLang);
+  applyCheckLang();
+});
+applyCheckLang();
+
 // Init
+sanitizeStoredDirectory();
 renderWatchlist();
 renderDirectory();
 initSettings();

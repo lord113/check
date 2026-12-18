@@ -1,0 +1,17 @@
+# Secrets & keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.keystore
+*.jks
+google-services.json
+
+# Dependencies & build outputs
+node_modules/
+android/local.properties
+android/.gradle/
+android/app/build/
+android/capacitor-cordova-android-plugins/build/
+*.log

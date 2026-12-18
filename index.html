@@ -1,70 +1,109 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#6366f1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' blob: data:; connect-src 'self' https://generativelanguage.googleapis.com https://docs.google.com https://drive.usercontent.google.com https://cdn.jsdelivr.net https://tessdata.projectnaptha.com blob: data:; worker-src 'self' blob: https://cdn.jsdelivr.net; object-src 'none'; base-uri 'self'; form-action 'self';" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="theme-color" content="#070B14" id="themeColorMeta" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>مستخرج النتائج</title>
+  <title>GradeScan • مستخرج النتائج</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="icon" type="image/png" href="./icon-512.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css?v=7" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- Header -->
+    <!-- Top App Bar -->
     <header class="app-header">
       <div class="header-brand">
-        <img src="./icon.svg" alt="logo" class="brand-logo" />
-        <div>
+        <div class="brand-logo-wrap">
+          <img src="./icon-512.png" alt="GradeScan" width="38" height="38" class="brand-logo" />
+        </div>
+        <div class="brand-copy">
           <h1>مستخرج النتائج</h1>
           <p class="subtitle">ارفع صورة أو PDF أو Excel واطّلع على نتائجك فوراً</p>
         </div>
       </div>
       <div class="header-actions">
-        <button type="button" class="header-dir-btn" id="openDirBtn" title="دليل الطلاب المحفوظ">
-          🎓 الدليل (<span id="dirCountBadge">0</span>)
+        <button type="button" class="icon-pill-btn" id="themeToggleBtn" aria-label="تبديل المظهر" title="تبديل المظهر">
+          <svg class="ui-icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="ui-icon icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
         </button>
-        <div class="header-badge" id="savedCountBadge">0 محفوظ</div>
+        <button type="button" class="icon-pill-btn lang-btn" id="langToggleBtn" aria-label="Switch Language" title="Switch Language">EN</button>
       </div>
     </header>
 
     <!-- Main Content -->
-    <main class="app-main">
+    <main class="app-main" id="mainContent">
       <!-- TAB 1: EXTRACT / SCAN -->
-      <section id="tab-scan" class="tab-panel active">
+      <section id="tab-scan" class="tab-panel active" aria-label="استخراج النتائج">
         <div class="upload-card" id="dropZone">
-          <input type="file" id="fileInput" accept="image/*,.pdf,.xlsx,.xls,.csv,.txt,.zip" multiple hidden />
-          <div class="upload-icon">📄</div>
-          <h2>ارفع صورة أو ملفات النتائج</h2>
-          <p>يدعم الصور، عدة ملفات PDF (حتى لو مصوّرة)، Excel، CSV، أو ملف ZIP مضغوط</p>
-          <div class="upload-actions">
-            <button type="button" class="btn btn-primary" id="pickFileBtn">
-              <span>📁</span> اختر ملفات أو صور
-            </button>
-            <button type="button" class="btn btn-secondary" id="pasteBtn">
-              <span>📋</span> لصق من الحافظة
-            </button>
-          </div>
-          <div class="link-import-row">
-            <input type="url" id="sheetUrlInput" placeholder="أو الصق رابط Google Sheets هنا..." />
-            <button type="button" class="btn btn-secondary btn-sm" id="fetchLinkBtn">جلب</button>
-          </div>
-          <details class="message-details">
-            <summary>📝 أو الصق نص رسالة (واتساب / تليجرام)</summary>
-            <div class="message-box">
-              <textarea id="messageTextInput" rows="4" placeholder="الصق رسالة الدرجات هنا...&#10;مثال:&#10;20257505915 - 9&#10;أحمد خالد : 8.5"></textarea>
-              <button type="button" class="btn btn-primary btn-sm" id="parseMessageBtn">🔍 استخراج من الرسالة</button>
+          <input type="file" id="fileInput" multiple class="sr-only-input" aria-label="اختيار ملفات أو صور النتائج" />
+          <div class="upload-hero">
+            <div class="upload-icon-badge" aria-hidden="true">
+              <svg class="ui-icon ui-icon-lg" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg>
             </div>
-          </details>
+            <div class="upload-copy">
+              <h2>ارفع صورة أو ملفات النتائج</h2>
+              <p>يدعم الجداول الموزعة (عملي، شفوي، بروجكت، كويز) ويجمع المجموع تلقائياً</p>
+            </div>
+          </div>
+
+          <div class="format-chips" aria-hidden="true">
+            <span class="format-chip">PDF</span>
+            <span class="format-chip">PNG / JPG</span>
+            <span class="format-chip">Excel / CSV</span>
+            <span class="format-chip">ZIP</span>
+          </div>
+
+          <div class="upload-actions">
+            <label for="fileInput" class="btn btn-primary" id="pickFileBtn">
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span>اختر ملفات أو صور</span>
+            </label>
+            <button type="button" class="btn btn-secondary" id="pasteBtn">
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
+              <span>لصق من الحافظة</span>
+            </button>
+          </div>
+
+          <div class="import-tools">
+            <div class="link-import-row">
+              <div class="input-icon-wrap">
+                <svg class="ui-icon input-leading-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                <input type="url" id="sheetUrlInput" placeholder="أو الصق رابط Google Drive أو Google Sheets هنا..." aria-label="رابط Google Drive أو Google Sheets" />
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="fetchLinkBtn">جلب</button>
+            </div>
+
+            <details class="message-details">
+              <summary>
+                <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                <span>أو الصق نص رسالة (واتساب / تليجرام)</span>
+                <svg class="ui-icon ui-icon-sm chevron-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </summary>
+              <div class="message-box">
+                <label for="messageTextInput" class="sr-only-label">نص رسالة الدرجات</label>
+                <textarea id="messageTextInput" rows="4" placeholder="الصق رسالة أو جدول الدرجات هنا...&#10;مثال:&#10;20257505915 | أحمد محمد | 8 | 5 | 4"></textarea>
+                <button type="button" class="btn btn-primary btn-sm" id="parseMessageBtn">
+                  <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                  <span>استخراج من الرسالة</span>
+                </button>
+              </div>
+            </details>
+          </div>
         </div>
 
         <!-- Progress -->
-        <div id="progressBox" class="progress-box hidden">
+        <div id="progressBox" class="progress-box hidden" role="status" aria-live="polite">
           <div class="progress-header">
             <span id="progressText">جاري المعالجة...</span>
-            <span id="progressPercent"></span>
+            <span id="progressPercent" class="tabular-num"></span>
           </div>
           <div class="progress-track">
             <div class="progress-bar" id="progressBar"></div>
@@ -72,24 +111,27 @@
         </div>
 
         <!-- Alert / Info -->
-        <div id="statusAlert" class="alert hidden"></div>
+        <div id="statusAlert" class="alert hidden" role="alert" aria-live="assertive"></div>
 
         <!-- Results Controls -->
         <div id="resultsSection" class="results-section hidden">
           <div class="results-toolbar">
             <div class="search-box">
-              <span class="search-icon">🔍</span>
-              <input type="search" id="searchInput" placeholder="ابحث بالـ ID أو الاسم..." />
+              <svg class="ui-icon search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input type="search" id="searchInput" placeholder="ابحث بالـ ID أو الاسم..." aria-label="بحث في النتائج" />
             </div>
-            <div class="filter-pills">
-              <button type="button" class="pill active" data-filter="matched" id="filterMatchedBtn">
-                المحفوظين (<span id="matchedCount">0</span>)
+            <div class="filter-pills" role="tablist" aria-label="تصفية النتائج">
+              <button type="button" class="pill active" data-filter="matched" id="filterMatchedBtn" role="tab">
+                <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                <span>المحفوظين (<span id="matchedCount" class="tabular-num">0</span>)</span>
               </button>
-              <button type="button" class="pill" data-filter="all" id="filterAllBtn">
-                الكل (<span id="allCount">0</span>)
+              <button type="button" class="pill" data-filter="all" id="filterAllBtn" role="tab">
+                <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                <span>الكل (<span id="allCount" class="tabular-num">0</span>)</span>
               </button>
-              <button type="button" class="pill" data-filter="stats" id="filterStatsBtn">
-                📊 الإحصائيات
+              <button type="button" class="pill" data-filter="stats" id="filterStatsBtn" role="tab">
+                <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><rect width="4" height="7" x="7" y="10" rx="1"/><rect width="4" height="12" x="15" y="5" rx="1"/></svg>
+                <span>الإحصائيات</span>
               </button>
             </div>
           </div>
@@ -97,11 +139,23 @@
           <div class="results-actions-bar">
             <span class="file-meta" id="fileMetaText"></span>
             <div class="mini-actions">
+              <div class="view-toggle" id="viewToggleGroup" role="group" aria-label="طريقة عرض النتائج">
+                <button type="button" class="view-toggle-btn" id="viewTableBtn" data-view="table" title="عرض كجدول">
+                  <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/></svg>
+                  <span>جدول</span>
+                </button>
+                <button type="button" class="view-toggle-btn" id="viewCardsBtn" data-view="cards" title="عرض كبطاقات">
+                  <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="7" x="3" y="3" rx="2"/><rect width="18" height="7" x="3" y="14" rx="2"/></svg>
+                  <span>بطاقات</span>
+                </button>
+              </div>
               <button type="button" class="btn btn-sm btn-secondary" id="addMoreFileBtn">
-                ➕ إضافة ملف
+                <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+                <span>إضافة ملف</span>
               </button>
               <button type="button" class="btn btn-sm btn-outline" id="copyResultsBtn">
-                📋 نسخ النتائج
+                <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                <span>نسخ</span>
               </button>
             </div>
           </div>
@@ -113,25 +167,49 @@
       </section>
 
       <!-- TAB 2: SAVED WATCHLIST -->
-      <section id="tab-saved" class="tab-panel">
+      <section id="tab-saved" class="tab-panel" aria-label="القائمة المحفوظة">
         <div class="card">
-          <h2>إضافة للقائمة المحفوظة</h2>
-          <p class="card-desc">احفظ الـ IDs أو الأسماء اللي عايز تطلع نتائجها تلقائياً أول ما تبعت أي ملف أو صورة.</p>
+          <div class="card-title-row">
+            <span class="section-icon" aria-hidden="true">
+              <svg class="ui-icon" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            </span>
+            <div>
+              <h2>إضافة للقائمة المحفوظة</h2>
+              <p class="card-desc">احفظ الـ IDs أو الأسماء لظهور نتائجها تلقائياً فور رفع أي ملف أو صورة.</p>
+            </div>
+          </div>
 
           <form id="addSavedForm" class="add-form">
             <div class="form-row">
-              <input type="text" id="newIdInput" placeholder="الـ ID (مثال: 20257505915)" inputmode="numeric" />
-              <input type="text" id="newNameInput" placeholder="الاسم (مثال: هنا محمد صالح)" />
+              <div class="field-group">
+                <label for="newIdInput" class="field-label">الرقم الجامعي (ID)</label>
+                <input type="text" id="newIdInput" placeholder="مثال: 20257505915" inputmode="numeric" />
+              </div>
+              <div class="field-group">
+                <label for="newNameInput" class="field-label">الاسم</label>
+                <input type="text" id="newNameInput" placeholder="مثال: هنا محمد صالح" />
+              </div>
             </div>
-            <div class="form-row">
-              <input type="text" id="newLabelInput" placeholder="ملاحظة / لقب اختياري (مثال: أنا، صاحبي أحمد)" />
-              <button type="submit" class="btn btn-primary">➕ إضافة</button>
+            <div class="form-row form-row-align-end">
+              <div class="field-group">
+                <label for="newLabelInput" class="field-label">ملاحظة / لقب (اختياري)</label>
+                <input type="text" id="newLabelInput" placeholder="مثال: أنا، صاحبي أحمد" />
+              </div>
+              <button type="submit" class="btn btn-primary">
+                <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+                <span>إضافة</span>
+              </button>
             </div>
           </form>
 
           <details class="bulk-details">
-            <summary>📥 إضافة مجموعة دفعة واحدة (لصق قائمة)</summary>
+            <summary>
+              <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>إضافة مجموعة دفعة واحدة (لصق قائمة)</span>
+              <svg class="ui-icon ui-icon-sm chevron-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </summary>
             <div class="bulk-box">
+              <label for="bulkInput" class="sr-only-label">قائمة أرقام أو أسماء</label>
               <textarea id="bulkInput" rows="4" placeholder="اكتب كل ID أو اسم في سطر لوحده:&#10;20257505915&#10;هنا محمد صالح&#10;20251506867"></textarea>
               <button type="button" class="btn btn-secondary" id="bulkAddBtn">إضافة الكل</button>
             </div>
@@ -140,7 +218,7 @@
 
         <div class="card">
           <div class="card-header-row">
-            <h2>العناصر المحفوظة (<span id="savedListCount">0</span>)</h2>
+            <h2>العناصر المحفوظة (<span id="savedListCount" class="tabular-num">0</span>)</h2>
             <div class="mini-actions">
               <button type="button" class="btn btn-sm btn-outline" id="exportWatchlistBtn">تصدير</button>
               <button type="button" class="btn btn-sm btn-outline" id="importWatchlistBtn">استيراد</button>
@@ -151,24 +229,59 @@
         </div>
       </section>
 
-      <!-- TAB 3: SETTINGS -->
-      <section id="tab-settings" class="tab-panel">
+      <!-- TAB 3: STUDENT DIRECTORY -->
+      <section id="tab-directory" class="tab-panel" aria-label="دليل الطلاب">
         <div class="card">
-          <h2>⚙️ إعدادات قراءة الصور (OCR)</h2>
+          <div class="card-header-row">
+            <div class="card-title-inline">
+              <span class="section-icon section-icon-accent" aria-hidden="true">
+                <svg class="ui-icon" viewBox="0 0 24 24"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
+              </span>
+              <h2>دليل الطلاب المحفوظ (<span id="dirTotalCount" class="tabular-num">0</span>)</h2>
+            </div>
+            <div class="mini-actions">
+              <button type="button" class="btn btn-sm btn-outline" id="exportDirBtn">تصدير</button>
+              <button type="button" class="btn btn-sm btn-danger-icon" id="clearDirBtn">مسح الكل</button>
+            </div>
+          </div>
           <p class="card-desc">
-            للحصول على أدق قراءة للصور ولقطات الشاشة العربية (مثل جداول PDF المصورة)، يُنصح بإدخال مفتاح
-            <strong>Gemini API مجاني</strong>. بدونه، التطبيق سيستخدم القارئ المحلي (Tesseract) تلقائياً.
+            يُحفظ الـ ID والاسم هنا تلقائياً عند رفع أي ملف يحتوي على أسماء، ليُكمل الأسماء تلقائياً في الشيتات التي تحتوي على أرقام جامعية فقط.
           </p>
+          <div class="search-box dir-search-box">
+            <svg class="ui-icon search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input type="search" id="dirSearchInput" placeholder="ابحث في الدليل بالـ ID أو الاسم..." aria-label="بحث في دليل الطلاب" />
+          </div>
+          <div id="directoryList" class="saved-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: SETTINGS -->
+      <section id="tab-settings" class="tab-panel" aria-label="الإعدادات">
+        <div class="card">
+          <div class="card-title-row">
+            <span class="section-icon" aria-hidden="true">
+              <svg class="ui-icon" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><rect width="10" height="8" x="7" y="8" rx="1"/></svg>
+            </span>
+            <div>
+              <h2>إعدادات قراءة الصور (OCR)</h2>
+              <p class="card-desc">
+                لأعلى دقة في قراءة صور ولقطات شاشة الجداول العربية، يُنصح بإدخال مفتاح
+                <strong>Gemini API مجاني</strong>. بدونه يعمل القارئ المحلي (Tesseract) تلقائياً.
+              </p>
+            </div>
+          </div>
 
           <div class="setting-group">
             <label for="geminiKeyInput">مفتاح Gemini API (اختياري - مجاني)</label>
             <div class="input-with-btn">
               <input type="password" id="geminiKeyInput" placeholder="AIzaSy..." autocomplete="off" />
-              <button type="button" class="btn btn-sm btn-outline" id="toggleKeyVisBtn">👁️</button>
+              <button type="button" class="btn btn-sm btn-outline icon-only-btn" id="toggleKeyVisBtn" aria-label="إظهار أو إخفاء المفتاح">
+                <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
             </div>
             <small class="hint">
-              المفتاح يُحفظ على جهازك فقط. احصل عليه مجاناً من
-              <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>.
+              المفتاح يُحفظ على جهازك فقط ولا يُضمّن أبداً في ملفات النسخ الاحتياطي. عند استخدام Gemini Vision تُرسل صورة الجدول إلى خوادم Google للتحليل؛ أما قراءة PDF و Excel والقارئ المحلي فتعمل على جهازك بالكامل. احصل على مفتاح مجاني من
+              <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>.
             </small>
           </div>
 
@@ -183,7 +296,14 @@
         </div>
 
         <div class="card">
-          <h2>🎯 خيارات المطابقة</h2>
+          <div class="card-title-row">
+            <span class="section-icon section-icon-accent" aria-hidden="true">
+              <svg class="ui-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+            </span>
+            <div>
+              <h2>خيارات المطابقة</h2>
+            </div>
+          </div>
           <label class="toggle-row">
             <input type="checkbox" id="normalizeArabicChk" checked />
             <span>تجاهل الهمزات والتاء المربوطة والتشكيل في الأسماء العربية (أ/إ/ا، ة/ه، ي/ى)</span>
@@ -194,74 +314,83 @@
           </label>
         </div>
 
-        <div class="card">
-          <h2>📱 تشغيل التطبيق على الموبايل</h2>
+        <div class="card hidden" id="installPwaCard">
+          <h2>تشغيل التطبيق على الموبايل</h2>
           <p class="card-desc">
-            افتح نفس الرابط على متصفح الموبايل (Chrome على أندرويد أو Safari على آيفون) واضغط
-            <strong>"إضافة إلى الشاشة الرئيسية / Add to Home Screen"</strong> لتثبيته كتطبيق مستقل.
+            ثبّت GradeScan على الشاشة الرئيسية للوصول السريع مثل التطبيقات الأصلية.
           </p>
-          <button type="button" class="btn btn-primary hidden" id="installPwaBtn">📲 تثبيت التطبيق الآن</button>
+          <button type="button" class="btn btn-primary hidden" id="installPwaBtn">تثبيت التطبيق الآن</button>
         </div>
 
         <div class="card">
-          <h2>🗑️ إدارة البيانات والنسخ الاحتياطي</h2>
-          <p class="card-desc">
-            بيانات التطبيق تُحفظ داخل المتصفح، لذا مسح الكوكيز/بيانات الموقع يحذفها. احفظ نسخة احتياطية في ملف على جهازك لتستعيدها في أي وقت.
-          </p>
-          <div class="mini-actions" style="flex-wrap: wrap;">
-            <button type="button" class="btn btn-sm btn-primary" id="backupAllBtn">💾 تصدير نسخة احتياطية</button>
-            <button type="button" class="btn btn-sm btn-secondary" id="restoreAllBtn">📥 استعادة من ملف</button>
-            <input type="file" id="restoreAllInput" accept=".json" hidden />
-            <button type="button" class="btn btn-danger-icon" id="resetAllDataBtn">🗑️ حذف جميع البيانات</button>
-          </div>
-        </div>
-      </section>
-      <!-- TAB 4: STUDENT DIRECTORY (SEPARATE FROM FAVORITES) -->
-      <section id="tab-directory" class="tab-panel">
-        <div class="card">
-          <div class="card-header-row">
-            <h2>🎓 دليل الطلاب المحفوظ (<span id="dirTotalCount">0</span>)</h2>
-            <div class="mini-actions">
-              <button type="button" class="btn btn-sm btn-outline" id="exportDirBtn">تصدير</button>
-              <button type="button" class="btn btn-sm btn-danger-icon" id="clearDirBtn">مسح الكل</button>
+          <div class="card-title-row">
+            <span class="section-icon section-icon-warn" aria-hidden="true">
+              <svg class="ui-icon" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
+            </span>
+            <div>
+              <h2>إدارة البيانات والنسخ الاحتياطي</h2>
+              <p class="card-desc">
+                احفظ نسخة احتياطية من القائمة المحفوظة ودليل الطلاب في ملف لاستعادتها في أي وقت.
+              </p>
             </div>
           </div>
-          <p class="card-desc">
-            يتم حفظ الـ ID والاسم هنا تلقائياً عند رفع أي ملف يحتوي على أسماء، ليستخدمه التطبيق لاحقاً في إظهار الأسماء عندما يكون الملف يحتوي على IDs فقط (بعيداً عن قائمة المفضلة).
-          </p>
-          <div class="search-box" style="margin-bottom: 12px;">
-            <span class="search-icon">🔍</span>
-            <input type="search" id="dirSearchInput" placeholder="ابحث في الدليل بالـ ID أو الاسم..." />
+          <div class="mini-actions wrap-actions">
+            <button type="button" class="btn btn-sm btn-primary" id="backupAllBtn">
+              <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+              <span>تصدير نسخة احتياطية</span>
+            </button>
+            <button type="button" class="btn btn-sm btn-secondary" id="restoreAllBtn">
+              <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>استعادة من ملف</span>
+            </button>
+            <input type="file" id="restoreAllInput" accept=".json" hidden />
+            <button type="button" class="btn btn-sm btn-danger-icon" id="resetAllDataBtn">
+              <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+              <span>حذف البيانات</span>
+            </button>
           </div>
-          <div id="directoryList" class="saved-list"></div>
         </div>
       </section>
     </main>
 
-    <!-- Bottom Navigation -->
-    <nav class="bottom-nav">
+    <!-- Bottom Navigation (4 Top-Level Destinations) -->
+    <nav class="bottom-nav" aria-label="التنقل الرئيسي">
       <button type="button" class="nav-btn active" data-tab="scan">
-        <span class="nav-icon">🔍</span>
+        <span class="nav-icon-wrap">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg>
+        </span>
         <span class="nav-label">استخراج</span>
       </button>
       <button type="button" class="nav-btn" data-tab="saved">
-        <span class="nav-icon">⭐</span>
+        <span class="nav-icon-wrap">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          <span class="nav-badge tabular-num" id="savedCountBadge">0</span>
+        </span>
         <span class="nav-label">المحفوظين</span>
       </button>
+      <button type="button" class="nav-btn" data-tab="directory" id="openDirBtn">
+        <span class="nav-icon-wrap">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
+          <span class="nav-badge tabular-num" id="dirCountBadge">0</span>
+        </span>
+        <span class="nav-label">الدليل</span>
+      </button>
       <button type="button" class="nav-btn" data-tab="settings">
-        <span class="nav-icon">⚙️</span>
+        <span class="nav-icon-wrap">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </span>
         <span class="nav-label">الإعدادات</span>
       </button>
     </nav>
   </div>
 
   <!-- Toast -->
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <!-- External Libraries (loaded with defer, no build step needed) -->
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
-  <script src="./matcher.js?v=2" defer></script>
-  <script src="./parsers.js?v=2" defer></script>
-  <script src="./app.js?v=2" defer></script>
+  <!-- External Libraries (pinned with SHA-384 Subresource Integrity) -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" integrity="sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw" crossorigin="anonymous" referrerpolicy="no-referrer" defer></script>
+  <script src="./matcher.js?v=7" defer></script>
+  <script src="./parsers.js?v=7" defer></script>
+  <script src="./app.js?v=7" defer></script>
 </body>
 </html>
