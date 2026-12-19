@@ -11,6 +11,7 @@
     normalizeParsedOutput,
     cleanStudentName,
     sanitizeDirectoryEntry,
+    isCorruptedNameString,
   } = window.REParsers;
 
 const STORAGE_WATCHLIST = 're_watchlist_v1';
@@ -99,9 +100,9 @@ const partialMatchChk = $('partialMatchChk');
 const installPwaBtn = $('installPwaBtn');
 const toastEl = $('toast');
 
-const MAX_JSON_IMPORT_BYTES = 2 * 1024 * 1024;
-const MAX_BATCH_FILES = 30;
-const MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_JSON_IMPORT_BYTES = 10 * 1024 * 1024;
+const MAX_BATCH_FILES = 100;
+const MAX_TEXT_FILE_BYTES = 15 * 1024 * 1024;
 const FORBIDDEN_OBJ_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function clampStr(v, maxLen) {
@@ -320,12 +321,21 @@ function learnDirectoryFromRows(rows) {
   }
 }
 
+function isInvalidOrGarbledName(name) {
+  if (!name || name === 'بدون اسم') return true;
+  return typeof isCorruptedNameString === 'function' && isCorruptedNameString(name);
+}
+
 function enrichRowsWithDirectory(rows) {
   return rows.map((r) => {
     const nid = normalizeId(r.id || '');
-    const hasName = r.name && r.name !== 'بدون اسم';
-    if (!hasName && nid && directory[nid]?.name) {
-      return { ...r, name: directory[nid].name };
+    if (isInvalidOrGarbledName(r.name)) {
+      if (nid && directory[nid]?.name) {
+        return { ...r, name: directory[nid].name };
+      }
+      if (r.name !== 'بدون اسم') {
+        return { ...r, name: 'بدون اسم' };
+      }
     }
     return r;
   });
@@ -772,8 +782,10 @@ function getEffectiveViewMode() {
 
 function getDisplayName(row) {
   const saved = row.matchedBy?.name || row.matchedBy?.label || '';
-  if ((!row.name || row.name === 'بدون اسم') && saved) return saved;
-  return row.name || 'بدون اسم';
+  if (isInvalidOrGarbledName(row.name)) {
+    return saved || 'بدون اسم';
+  }
+  return row.name || saved || 'بدون اسم';
 }
 
 function renderTableView(visible) {
@@ -1542,23 +1554,35 @@ async function parseSingleFile(file, onProgress) {
   return parseRawText(await file.text());
 }
 
-// Multi-file & ZIP Processing
+// Multi-file & ZIP Processing (fault-isolated per file so 1 bad file never ruins the rest!)
 async function handleFiles(fileList) {
-  const inputFiles = Array.from(fileList || []).slice(0, MAX_BATCH_FILES);
+  const allSelected = Array.from(fileList || []);
+  const inputFiles = allSelected.slice(0, MAX_BATCH_FILES);
   if (inputFiles.length === 0) return;
 
+  const wasAppendMode = appendMode;
   showAlert('', '');
   setProgress(true, 'جاري تجهيز الملفات...', 5);
+
+  const failedFiles = [];
+  let hasGarbledFontPdf = false;
+  let succeededFiles = 0;
+  let totalCount = 0;
 
   try {
     const queue = [];
     for (const f of inputFiles) {
       if (queue.length >= MAX_BATCH_FILES) break;
       if (/\.zip$/i.test(f.name) || f.type === 'application/zip' || f.type === 'application/x-zip-compressed') {
-        const inner = await extractFilesFromZip(f, (txt, pct) => setProgress(true, txt, pct));
-        for (const item of inner) {
-          if (queue.length >= MAX_BATCH_FILES) break;
-          queue.push(item);
+        try {
+          const inner = await extractFilesFromZip(f, (txt, pct) => setProgress(true, txt, pct));
+          for (const item of inner) {
+            if (queue.length >= MAX_BATCH_FILES) break;
+            queue.push(item);
+          }
+        } catch (zipErr) {
+          console.error(zipErr);
+          failedFiles.push({ name: f.name, reason: zipErr?.message || 'تعذر فك ضغط الأرشيف' });
         }
       } else {
         queue.push(f);
@@ -1566,28 +1590,52 @@ async function handleFiles(fileList) {
     }
 
     if (queue.length === 0) {
-      showAlert('warning', 'لم يتم العثور على ملفات مدعومة (PDF، صور، Excel) داخل الأرشيف.');
+      if (failedFiles.length > 0) {
+        showAlert('error', failedFiles.map((x) => `${x.name}: ${x.reason}`).join(' • '));
+      } else {
+        showAlert('warning', 'لم يتم العثور على ملفات مدعومة (PDF، صور، Excel) داخل الأرشيف.');
+      }
       return;
     }
 
-    let totalCount = 0;
     for (let i = 0; i < queue.length; i++) {
       const f = queue[i];
       const prefix = queue.length > 1 ? `[${i + 1}/${queue.length}] ${f.name}: ` : '';
-      const parsed = await parseSingleFile(f, (txt, pct) => {
-        const overall = Math.round(((i + (pct || 0) / 100) / queue.length) * 100);
-        setProgress(true, `${prefix}${txt}`, overall);
-      });
-      const norm = normalizeParsedOutput(parsed, cleanSourceTitle(f.name));
-      if (i > 0) appendMode = true;
-      applyExtractedRows(norm, `${f.name} • ${norm.rows.length} سجل`);
-      totalCount += norm.rows.length;
+      try {
+        const parsed = await parseSingleFile(f, (txt, pct) => {
+          const overall = Math.round(((i + (pct || 0) / 100) / queue.length) * 100);
+          setProgress(true, `${prefix}${txt}`, overall);
+        });
+        const norm = normalizeParsedOutput(parsed, cleanSourceTitle(f.name));
+        if (norm.garbledFontDetected) hasGarbledFontPdf = true;
+        if (succeededFiles > 0 || wasAppendMode) appendMode = true;
+        applyExtractedRows(norm, `${f.name} • ${norm.rows.length} سجل`);
+        succeededFiles++;
+        totalCount += norm.rows.length;
+      } catch (fileErr) {
+        console.error(`Failed processing "${f.name}":`, fileErr);
+        failedFiles.push({ name: f.name, reason: fileErr?.message || 'حدث خطأ أثناء معالجة الملف.' });
+      }
     }
 
-    if (totalCount === 0) {
+    if (succeededFiles > 0) {
+      renderResults();
+    }
+
+    if (succeededFiles === 0 && failedFiles.length > 0) {
+      showAlert('error', failedFiles.map((x) => `${x.name}: ${x.reason}`).join(' • '));
+    } else if (failedFiles.length > 0) {
+      const failSummary = failedFiles.slice(0, 3).map((x) => `${x.name} (${x.reason})`).join('، ');
+      showAlert('warning', `تمت معالجة ${succeededFiles} ملف بنجاح، وتعذر قراءة ${failedFiles.length} ملف: ${failSummary}`);
+    } else if (totalCount === 0) {
       showAlert(
         'warning',
         'لم يتم العثور على صفوف بيانات واضحة. لو كانت صور أو PDF مصوّر، جرّب إضافة مفتاح Gemini المجاني في الإعدادات للحصول على دقة عالية.'
+      );
+    } else if (hasGarbledFontPdf) {
+      showAlert(
+        'info',
+        'يحتوي هذا الـ PDF على خطوط عربية بترميز غير قياسي — تم استخراج الأرقام والدرجات بدقة واستعادة الأسماء تلقائياً من الدليل والمحفوظين. يمكنك الضغط على عنوان أي عمود لتسميته.'
       );
     } else if (watchlist.length > 0) {
       const { matchedOnly } = getMatchedAndFiltered();
@@ -1595,8 +1643,6 @@ async function handleFiles(fileList) {
         showAlert('info', `تم استخراج ${totalCount} سجل، لكن لم يطابق أي منها القائمة المحفوظة. اضغط "الكل" للبحث يدوياً.`);
       }
     }
-
-    renderResults();
   } catch (err) {
     console.error(err);
     showAlert('error', err.message || 'حدث خطأ أثناء معالجة الملفات.');

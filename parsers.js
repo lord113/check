@@ -6,24 +6,24 @@
   // =========================================================================
 
   const LIMITS = {
-    MAX_PDF_BYTES: 25 * 1024 * 1024,
-    MAX_IMAGE_BYTES: 15 * 1024 * 1024,
-    MAX_SHEET_BYTES: 15 * 1024 * 1024,
-    MAX_ZIP_BYTES: 25 * 1024 * 1024,
-    MAX_ZIP_ENTRIES: 30,
-    MAX_ZIP_ENTRY_BYTES: 15 * 1024 * 1024,
-    MAX_ZIP_TOTAL_UNCOMPRESSED: 40 * 1024 * 1024,
-    MAX_TEXT_CHARS: 500_000,
-    MAX_LINES: 10_000,
-    MAX_SHEET_ROWS: 10_000,
-    MAX_SHEET_COLS: 50,
-    MAX_PDF_TEXT_PAGES: 60,
-    MAX_PDF_OCR_PAGES: 20,
-    MAX_LLM_COLUMNS: 25,
-    MAX_LLM_ROWS: 2000,
-    MAX_GOOGLE_SHEET_CHARS: 10 * 1024 * 1024,
-    FETCH_TIMEOUT_MS: 25_000,
-    GEMINI_TIMEOUT_MS: 45_000,
+    MAX_PDF_BYTES: 80 * 1024 * 1024,
+    MAX_IMAGE_BYTES: 25 * 1024 * 1024,
+    MAX_SHEET_BYTES: 50 * 1024 * 1024,
+    MAX_ZIP_BYTES: 100 * 1024 * 1024,
+    MAX_ZIP_ENTRIES: 100,
+    MAX_ZIP_ENTRY_BYTES: 40 * 1024 * 1024,
+    MAX_ZIP_TOTAL_UNCOMPRESSED: 150 * 1024 * 1024,
+    MAX_TEXT_CHARS: 5_000_000,
+    MAX_LINES: 50_000,
+    MAX_SHEET_ROWS: 50_000,
+    MAX_SHEET_COLS: 80,
+    MAX_PDF_TEXT_PAGES: 200,
+    MAX_PDF_OCR_PAGES: 25,
+    MAX_LLM_COLUMNS: 30,
+    MAX_LLM_ROWS: 3000,
+    MAX_GOOGLE_SHEET_CHARS: 25 * 1024 * 1024,
+    FETCH_TIMEOUT_MS: 30_000,
+    GEMINI_TIMEOUT_MS: 50_000,
   };
 
   const CDN_SCRIPTS = {
@@ -402,12 +402,32 @@
     return s.replace(/\s+/g, ' ').trim();
   }
 
+  // Broken PDF CMap / mojibake Unicode blocks (Ethiopic, Armenian, Greek/Cyrillic, Latin-Ext/IPA, Math/Currency/Box, PUA, FFFD)
+  // Excludes Arabic (\u0600-\u06FF, \u0750-\u077F), ASCII Latin/digits, and General Punctuation (\u2000-\u206F)
+  const GARBLED_SCRIPT_RE = /[\u00C0-\u02AF\u0370-\u05FF\u0780-\u1FFF\u20A0-\u2BFF\u2C00-\uD7FF\uE000-\uF8FF\uFFFD]/g;
+
   function isMojibakeText(text = '') {
-    const nonSpace = text.replace(/\s+/g, '');
+    const nonSpace = String(text || '').replace(/\s+/g, '');
     if (nonSpace.length < 20) return false;
-    const garbled = (nonSpace.match(/[\u00C0-\u00FF\uFFFD\uE000-\uF8FF]/g) || []).length;
+    const garbled = (nonSpace.match(GARBLED_SCRIPT_RE) || []).length;
     const readable = (nonSpace.match(/[\u0600-\u06FFa-zA-Z0-9]/g) || []).length;
-    return garbled > 12 && garbled / (garbled + readable + 1) > 0.35;
+    return garbled >= 10 && garbled / (garbled + readable + 1) > 0.12;
+  }
+
+  function isCorruptedNameString(str = '') {
+    const raw = String(str || '').trim();
+    if (!raw) return false;
+    const garbledCount = (raw.match(GARBLED_SCRIPT_RE) || []).length;
+    if (garbledCount >= 2) return true;
+    // Detect broken-CMap soup like "W ف L ف C ف H" (many isolated 1-char tokens or mixed Arabic/Latin inside same token)
+    const tokens = raw.split(/\s+/).filter(Boolean);
+    if (tokens.length >= 4) {
+      const singleCharTokens = tokens.filter((t) => t.length === 1).length;
+      if (singleCharTokens / tokens.length >= 0.45) return true;
+    }
+    const mixedScriptTokens = tokens.filter((t) => /[\u0600-\u06FF]/.test(t) && /[A-Za-z]/.test(t)).length;
+    if (mixedScriptTokens >= 1) return true;
+    return false;
   }
 
   // =========================================================================
@@ -668,7 +688,11 @@
     /(?:^|\s+)(?:[أإآا]عمال\s*(?:ال)?سن[ةه]|(?:ال)?مجموع|(?:ال)?[إا]جمال[يى]|(?:ال)?نتيج[ةه]|(?:ال)?درج[ةه]|غائب[ةه]?|غياب|غ\.?|total|marks?|absent|ab)$/i;
 
   function cleanStudentName(rawName = '') {
+    // Reject broken-CMap PDF gibberish immediately so Directory/Watchlist can restore the real name!
+    if (isCorruptedNameString(rawName)) return '';
+
     let name = fixArabicPdfText(normalizeDigits(rawName));
+    if (isCorruptedNameString(name)) return '';
 
     // Remove delimiters, pipes, brackets, quotes, underscores, stray punctuation
     name = name
@@ -1399,7 +1423,17 @@
           i === anchors.length - 1 ? Infinity : (anchors[i].xMid + anchors[i + 1].xMid) / 2;
       }
 
-      const idAnchor = anchors.find((a) => a.role === 'id');
+      // Pick the best Student ID anchor if multiple ID-like columns exist; demote others to 'ignore'
+      const idAnchors = anchors.filter((a) => a.role === 'id');
+      let idAnchor = idAnchors[0] || null;
+      if (idAnchors.length > 1) {
+        idAnchor =
+          idAnchors.find((a) => isStrongStudentIdHeader(a.label)) ||
+          idAnchors[idAnchors.length - 1];
+        for (const a of idAnchors) {
+          if (a !== idAnchor) a.role = 'ignore';
+        }
+      }
       const nameAnchor = anchors.find((a) => a.role === 'name');
       const gradeAnchorsLTR = anchors.filter((a) => a.role === 'grade');
 
@@ -1444,34 +1478,32 @@
               const isLongId = /^\d{5,}$/.test(normCell.replace(/\s+/g, ''));
               const isArabicNameText = ARABIC_WORD_RE.test(cell.str) && !ABSENT_RE.test(normCell);
 
-              let targetAnchor = null;
+              // Always compute Voronoi spatial column first so ignored metadata columns
+              // (رقم المقرر / كود المقرر / الشعبة / التخصص الرئيسي / التخصص الفرعي) NEVER leak into ID or Name!
+              const voronoiAnchor =
+                anchors.find((a) => cell.xMid >= a.leftBound && cell.xMid < a.rightBound) ||
+                anchors.reduce((best, a) =>
+                  Math.abs(a.xMid - cell.xMid) < Math.abs(best.xMid - cell.xMid) ? a : best
+                );
 
-              // Strong type affinity first:
-              if (isLongId && idAnchor) {
+              let targetAnchor = voronoiAnchor;
+
+              if (voronoiAnchor && voronoiAnchor.role === 'ignore') {
+                targetAnchor = voronoiAnchor;
+              } else if (isLongId && idAnchor) {
                 targetAnchor = idAnchor;
               } else if (isArabicNameText && nameAnchor) {
-                // Assign Arabic name chunks near the name column to the name column
                 targetAnchor = nameAnchor;
-              } else {
-                // Voronoi X-midpoint assignment
-                targetAnchor =
-                  anchors.find((a) => cell.xMid >= a.leftBound && cell.xMid < a.rightBound) ||
-                  anchors.reduce((best, a) =>
+              } else if (
+                targetAnchor === nameAnchor &&
+                /^\d+(?:\.\d+)?$/.test(normCell) &&
+                !ARABIC_RE.test(cell.str)
+              ) {
+                const nonNameAnchors = anchors.filter((a) => a.role === 'grade' || a.role === 'id' || a.role === 'serial');
+                if (nonNameAnchors.length > 0) {
+                  targetAnchor = nonNameAnchors.reduce((best, a) =>
                     Math.abs(a.xMid - cell.xMid) < Math.abs(best.xMid - cell.xMid) ? a : best
                   );
-
-                // If a pure number landed in the name column because of alignment, redirect to nearest grade/id col
-                if (
-                  targetAnchor === nameAnchor &&
-                  /^\d+(?:\.\d+)?$/.test(normCell) &&
-                  !ARABIC_RE.test(cell.str)
-                ) {
-                  const nonNameAnchors = anchors.filter((a) => a.role === 'grade' || a.role === 'id' || a.role === 'serial');
-                  if (nonNameAnchors.length > 0) {
-                    targetAnchor = nonNameAnchors.reduce((best, a) =>
-                      Math.abs(a.xMid - cell.xMid) < Math.abs(best.xMid - cell.xMid) ? a : best
-                    );
-                  }
                 }
               }
 
@@ -1621,8 +1653,10 @@
         idToken = numTokens[0];
       }
 
-      // Remaining tokens after removing ID (drop extra 5+ digit course/meta codes > 500 that cannot be exam grades!)
-      let gradeTokens = matches.filter((t) => t !== idToken && !(t.isNum && parseFloat(t.val) > 500));
+      // Remaining tokens after removing ID (drop extra course/meta codes > 500 or leading-zero codes like 01303/00201!)
+      let gradeTokens = matches.filter(
+        (t) => t !== idToken && !(t.isNum && (parseFloat(t.val) > 500 || /^0\d{2,}$/.test(t.val)))
+      );
 
       if (idToken && gradeTokens.length >= 2) {
         const beforeId = gradeTokens.filter((t) => t.end <= idToken.start);
@@ -1919,21 +1953,26 @@
     const mergedRows = [];
     let detectedMax = null;
 
-    for (const sheetName of workbook.SheetNames.slice(0, 15)) {
-      const sheet = workbook.Sheets[sheetName];
-      const matrix = window.XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' })
-        .slice(0, LIMITS.MAX_SHEET_ROWS)
-        .map((r) => (Array.isArray(r) ? r.slice(0, LIMITS.MAX_SHEET_COLS) : []));
-      if (!matrix || matrix.length === 0) continue;
+    for (const sheetName of workbook.SheetNames.slice(0, 30)) {
+      try {
+        const sheet = workbook.Sheets[sheetName];
+        if (!sheet) continue;
+        const matrix = window.XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' })
+          .slice(0, LIMITS.MAX_SHEET_ROWS)
+          .map((r) => (Array.isArray(r) ? r.slice(0, LIMITS.MAX_SHEET_COLS) : []));
+        if (!matrix || matrix.length === 0) continue;
 
-      const parsed = parseMatrix(matrix);
-      if (parsed.rows.length === 0) continue;
+        const parsed = parseMatrix(matrix);
+        if (parsed.rows.length === 0) continue;
 
-      if (mergedColumns.length === 0) {
-        mergedColumns = parsed.columns;
-        detectedMax = parsed.maxPossible;
+        if (mergedColumns.length === 0) {
+          mergedColumns = parsed.columns;
+          detectedMax = parsed.maxPossible;
+        }
+        for (const r of parsed.rows) mergedRows.push(r);
+      } catch (sheetErr) {
+        console.warn(`Skipped Excel sheet "${sheetName}":`, sheetErr);
       }
-      for (const r of parsed.rows) mergedRows.push(r);
     }
 
     return {
@@ -1993,13 +2032,18 @@
       pagesItems.push(items);
     }
 
-    const needsOcrFallback = totalTextChars < 25 || isMojibakeText(rawSampleText);
+    const isGarbledFont = totalTextChars >= 25 && isMojibakeText(rawSampleText);
+    const needsFullOcr = totalTextChars < 25;
 
-    if (!needsOcrFallback) {
+    if (!needsFullOcr) {
       const tableResult = extractTableFromPositionedPages(pagesItems, { yIncreasesDown: false });
-      if (tableResult.rows.length > 0 || !imageOcrFn) {
+      if (tableResult.rows.length > 0) {
+        if (isGarbledFont) {
+          tableResult.garbledFontDetected = true;
+        }
         return tableResult;
       }
+      if (!imageOcrFn) return tableResult;
     }
 
     if (imageOcrFn) {
@@ -2010,24 +2054,29 @@
       const ocrPageLimit = Math.min(pdf.numPages, LIMITS.MAX_PDF_OCR_PAGES);
 
       for (let p = 1; p <= ocrPageLimit; p++) {
-        onProgress?.(`تحليل صورة صفحة ${p} من ${ocrPageLimit}...`, 65 + Math.round((p / ocrPageLimit) * 30));
-        const page = await pdf.getPage(p);
-        const viewport = page.getViewport({ scale: 2.0 });
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.min(2800, Math.round(viewport.width));
-        canvas.height = Math.min(4000, Math.round(viewport.height));
-        const ctx = canvas.getContext('2d');
-        await page.render({ canvasContext: ctx, viewport }).promise;
+        try {
+          onProgress?.(`تحليل صورة صفحة ${p} من ${ocrPageLimit}...`, 65 + Math.round((p / ocrPageLimit) * 30));
+          const page = await pdf.getPage(p);
+          const viewport = page.getViewport({ scale: 2.0 });
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.min(2800, Math.round(viewport.width));
+          canvas.height = Math.min(4000, Math.round(viewport.height));
+          const ctx = canvas.getContext('2d');
+          await page.render({ canvasContext: ctx, viewport }).promise;
 
-        const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
-        const imgFile = new File([blob], `page-${p}.png`, { type: 'image/png' });
-        const pageRes = await imageOcrFn(imgFile);
-        const normRes = normalizeParsedOutput(pageRes);
-        if (combinedColumns.length === 0 && normRes.columns.length > 0) {
-          combinedColumns = normRes.columns;
-          detectedMax = normRes.maxPossible;
+          const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
+          if (!blob) continue;
+          const imgFile = new File([blob], `page-${p}.png`, { type: 'image/png' });
+          const pageRes = await imageOcrFn(imgFile);
+          const normRes = normalizeParsedOutput(pageRes);
+          if (combinedColumns.length === 0 && normRes.columns.length > 0) {
+            combinedColumns = normRes.columns;
+            detectedMax = normRes.maxPossible;
+          }
+          for (const r of normRes.rows) combinedRows.push(r);
+        } catch (pageErr) {
+          console.warn(`Skipped PDF OCR page ${p}:`, pageErr);
         }
-        for (const r of normRes.rows) combinedRows.push(r);
       }
       return { columns: combinedColumns, rows: combinedRows, maxPossible: detectedMax };
     }
@@ -2506,34 +2555,38 @@ CRITICAL RULES:
       if (!supportedRe.test(name)) continue;
 
       if (extracted.length >= LIMITS.MAX_ZIP_ENTRIES) {
-        throw new Error(`يحتوي ملف ZIP على أكثر من ${LIMITS.MAX_ZIP_ENTRIES} ملف (الحد الأقصى المسموح).`);
+        break;
       }
 
-      const declaredSize = entry._data?.uncompressedSize;
-      if (typeof declaredSize === 'number' && declaredSize > LIMITS.MAX_ZIP_ENTRY_BYTES) {
-        continue;
-      }
+      try {
+        const declaredSize = entry._data?.uncompressedSize;
+        if (typeof declaredSize === 'number' && declaredSize > LIMITS.MAX_ZIP_ENTRY_BYTES) {
+          continue;
+        }
 
-      const blob = await entry.async('blob');
-      if (blob.size > LIMITS.MAX_ZIP_ENTRY_BYTES) continue;
-      totalUncompressedBytes += blob.size;
-      if (totalUncompressedBytes > LIMITS.MAX_ZIP_TOTAL_UNCOMPRESSED) {
-        throw new Error('تجاوز حجم الملفات بعد فك الضغط الحد الآمن المسموح (40 ميجابايت).');
-      }
+        const blob = await entry.async('blob');
+        if (blob.size > LIMITS.MAX_ZIP_ENTRY_BYTES) continue;
+        totalUncompressedBytes += blob.size;
+        if (totalUncompressedBytes > LIMITS.MAX_ZIP_TOTAL_UNCOMPRESSED) {
+          break;
+        }
 
-      const shortName = name.replace(/\\/g, '/').split('/').pop().replace(/[^\w.\-\u0600-\u06FF\s()]/g, '_').slice(0, 120);
-      const ext = (shortName.split('.').pop() || '').toLowerCase();
-      const mimeMap = {
-        pdf: 'application/pdf',
-        png: 'image/png',
-        jpg: 'image/jpeg',
-        jpeg: 'image/jpeg',
-        webp: 'image/webp',
-        bmp: 'image/bmp',
-        csv: 'text/csv',
-        txt: 'text/plain',
-      };
-      extracted.push(new File([blob], shortName, { type: mimeMap[ext] || '' }));
+        const shortName = name.replace(/\\/g, '/').split('/').pop().replace(/[^\w.\-\u0600-\u06FF\s()]/g, '_').slice(0, 120);
+        const ext = (shortName.split('.').pop() || '').toLowerCase();
+        const mimeMap = {
+          pdf: 'application/pdf',
+          png: 'image/png',
+          jpg: 'image/jpeg',
+          jpeg: 'image/jpeg',
+          webp: 'image/webp',
+          bmp: 'image/bmp',
+          csv: 'text/csv',
+          txt: 'text/plain',
+        };
+        extracted.push(new File([blob], shortName, { type: mimeMap[ext] || '' }));
+      } catch (entryErr) {
+        console.warn(`Skipped corrupted ZIP entry "${name}":`, entryErr);
+      }
     }
     return extracted;
   }
@@ -2545,6 +2598,7 @@ CRITICAL RULES:
         columns: Array.isArray(output.columns) ? output.columns : [],
         rows: output.rows,
         maxPossible: output.maxPossible || null,
+        garbledFontDetected: Boolean(output.garbledFontDetected),
       };
     }
     const arr = Array.isArray(output) ? output : [];
@@ -2575,6 +2629,7 @@ CRITICAL RULES:
     fixArabicPdfText,
     cleanStudentName,
     sanitizeDirectoryEntry,
+    isCorruptedNameString,
     isNonStudentLine,
     parseAllowedGoogleSheetUrl,
     validateGeminiPayload,
