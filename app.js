@@ -1158,6 +1158,22 @@ function getGradeEval(resultStr, maxPossible) {
   return { pct, tier: 'ضعيف', cls: 'tier-weak' };
 }
 
+function arrMax(arr) {
+  let m = -Infinity;
+  for (let i = 0; i < arr.length; i++) {
+    if (arr[i] > m) m = arr[i];
+  }
+  return m;
+}
+
+function arrMin(arr) {
+  let m = Infinity;
+  for (let i = 0; i < arr.length; i++) {
+    if (arr[i] < m) m = arr[i];
+  }
+  return m;
+}
+
 function getComponentColumnStats(rows) {
   const compCols = extractedColumns.filter((c) => !c.isTotal);
   const activeCols = [];
@@ -1174,8 +1190,8 @@ function getComponentColumnStats(rows) {
       continue;
     }
 
-    const cMax = Math.max(...cVals);
-    const cMin = Math.min(...cVals);
+    const cMax = arrMax(cVals);
+    const cMin = arrMin(cVals);
     // Exclude columns with no grades entered yet (all 0s) or non-grade giant numbers
     if (cMax <= 0 || cMax > 500) {
       ungradedCols.push(c);
@@ -1199,8 +1215,8 @@ function computeStats(rows) {
   }
   if (nums.length === 0) return null;
 
-  const maxFound = Math.max(...nums);
-  const minFound = Math.min(...nums);
+  const maxFound = arrMax(nums);
+  const minFound = arrMin(nums);
   const { activeCols, ungradedCols } = getComponentColumnStats(rows);
 
   let autoMax = detectedMaxGrade && detectedMaxGrade >= maxFound ? detectedMaxGrade : detectMaxGrade(maxFound);
@@ -1245,7 +1261,10 @@ function computeStats(rows) {
       pct: (count / total) * 100,
     }));
 
-  const maxFreqCount = Math.max(...freqList.map((f) => f.count));
+  let maxFreqCount = 0;
+  for (const f of freqList) {
+    if (f.count > maxFreqCount) maxFreqCount = f.count;
+  }
 
   return { total, maxFound, minFound, maxPossible, avg, avgPct, tiers, freqList, maxFreqCount };
 }

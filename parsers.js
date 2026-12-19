@@ -199,7 +199,10 @@
             ? r.grades.slice(0, LIMITS.MAX_LLM_COLUMNS).map((g) => clampStr(g ?? '—', 24))
             : [clampStr(r.result ?? '—', 24)],
         }));
-      const maxG = Math.max(1, ...rawRows.map((r) => r.grades.length));
+      let maxG = 1;
+      for (const r of rawRows) {
+        if (r.grades.length > maxG) maxG = r.grades.length;
+      }
       const rawCols = Array.from({ length: maxG }, (_, idx) => ({
         label: maxG === 1 ? 'الدرجة' : `درجة ${idx + 1}`,
         maxMark: null,
@@ -1532,7 +1535,8 @@
     return null;
   }
 
-  function parseRawText(text) {
+  function parseRawText(text, options = {}) {
+    const { skipMatrixPhase = false } = options;
     const boundedText = String(text || '').slice(0, LIMITS.MAX_TEXT_CHARS);
     const rawLines = normalizeDigits(cleanUnicodeAndBidi(boundedText))
       .split(/\r?\n/)
@@ -1549,15 +1553,17 @@
       .filter((l) => l.length > 1);
 
     // Phase 1: Check if input is a structured delimited table (tabs / pipes / wide spacing) with a header row
-    for (let i = 0; i < Math.min(10, rawLines.length); i++) {
-      const cells = splitStructuredLine(rawLines[i]);
-      if (!cells || cells.length < 2) continue;
-      const cellObjs = cells.map((str, idx) => ({ str, x: idx * 100, xEnd: idx * 100 + 80, xMid: idx * 100 + 40 }));
-      if (scoreHeaderLineCells(cellObjs) >= 4) {
-        // Parse as delimited matrix via shared matrix parser!
-        const matrix = rawLines.slice(i).map((l) => splitStructuredLine(l) || [l]);
-        const res = parseMatrix(matrix);
-        if (res.rows.length > 0) return res;
+    if (!skipMatrixPhase) {
+      for (let i = 0; i < Math.min(10, rawLines.length); i++) {
+        const cells = splitStructuredLine(rawLines[i]);
+        if (!cells || cells.length < 2) continue;
+        const cellObjs = cells.map((str, idx) => ({ str, x: idx * 100, xEnd: idx * 100 + 80, xMid: idx * 100 + 40 }));
+        if (scoreHeaderLineCells(cellObjs) >= 4) {
+          // Parse as delimited matrix via shared matrix parser!
+          const matrix = rawLines.slice(i).map((l) => splitStructuredLine(l) || [l]);
+          const res = parseMatrix(matrix);
+          if (res.rows.length > 0) return res;
+        }
       }
     }
 
@@ -1671,7 +1677,10 @@
       return { columns: [], rows: [], maxPossible: null };
     }
 
-    const maxCols = Math.max(1, ...rawRows.map((r) => r.grades.length));
+    let maxCols = 1;
+    for (const r of rawRows) {
+      if (r.grades.length > maxCols) maxCols = r.grades.length;
+    }
     let rawColumns;
     if (detectedHeaderCols && detectedHeaderCols.length === maxCols) {
       rawColumns = detectedHeaderCols;
@@ -1884,15 +1893,18 @@
         }
 
         const finalized = finalizeTableResult(rawColumns, rawRows);
-        if (finalized.rows.length > 0) return finalized;
+        return finalized;
+      }
+      if (idCol !== -1 && nameCol !== -1 && gradeCols.length === 0) {
+        return { columns: [], rows: [], maxPossible: null };
       }
     }
 
-    // Fallback: join each non-empty row with tabs and run parseRawText
+    // Fallback: join each non-empty row with tabs and run parseRawText (skipMatrixPhase prevents mutual recursion!)
     const lines = matrix
       .map((r) => (r || []).map((c) => String(c ?? '').trim()).filter(Boolean).join('\t'))
       .filter(Boolean);
-    return parseRawText(lines.join('\n'));
+    return parseRawText(lines.join('\n'), { skipMatrixPhase: true });
   }
 
   async function parseExcelOrCsv(file) {
@@ -1921,7 +1933,7 @@
         mergedColumns = parsed.columns;
         detectedMax = parsed.maxPossible;
       }
-      mergedRows.push(...parsed.rows);
+      for (const r of parsed.rows) mergedRows.push(r);
     }
 
     return {
@@ -2015,7 +2027,7 @@
           combinedColumns = normRes.columns;
           detectedMax = normRes.maxPossible;
         }
-        combinedRows.push(...normRes.rows);
+        for (const r of normRes.rows) combinedRows.push(r);
       }
       return { columns: combinedColumns, rows: combinedRows, maxPossible: detectedMax };
     }
